@@ -24,14 +24,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::elevate::{self, Operation, OperationManifest};
 
 /// Published by the website build; `scripts/release.mjs` writes it.
-///
-/// The site lives at devspro.codevionix.com, and GitHub Pages redirects this
-/// address there, which reqwest follows. Keep this one anyway: every copy
-/// already installed asks it, and it keeps answering, directly, if the custom
-/// domain is ever dropped. A lapsed or taken-over domain could only stop
-/// updates, not forge one: packages are checked against `updater.pub`.
-pub const FEED_URL: &str = "https://soab42.github.io/devspro/latest.json";
-pub const RELEASE_NOTES_URL: &str = "https://soab42.github.io/devspro/changelog.html";
+pub const FEED_URL: &str = "https://devspro.codevionix.com/latest.json";
+pub const RELEASE_NOTES_URL: &str = "https://devspro.codevionix.com/changelog.html";
 /// The updater's public key as `tauri signer generate` writes it. The helper
 /// compiles in the same file.
 const PUBLIC_KEY: &str = include_str!("../../../updater.pub");
@@ -549,7 +543,7 @@ mod tests {
     #[test]
     fn the_feed_parses_in_the_shape_release_mjs_writes() {
         let raw = r####"{"version":"0.2.0","notes":"### New\n- Updates","pub_date":"2026-11-01T00:00:00Z",
-            "platforms":{"linux-x86_64-deb":{"url":"https://github.com/Soab42/devspro/releases/download/v0.2.0/DevsPro_0.2.0_amd64.deb","signature":"c2ln"}}}"####;
+            "platforms":{"linux-x86_64-deb":{"url":"https://github.com/code-vionix/devspro-release/releases/download/v0.1.0/DevsPro_0.1.0_amd64.deb","signature":"c2ln"}}}"####;
         let feed: Feed = serde_json::from_str(raw).unwrap();
         assert_eq!(feed.platforms["linux-x86_64-deb"].signature, "c2ln");
         // The seed the site starts with has no platforms at all.
@@ -559,8 +553,8 @@ mod tests {
 
     #[test]
     fn package_file_names_come_from_the_url_only_when_plain() {
-        let gh = "https://github.com/Soab42/devspro/releases/download/v0.2.0/DevsPro_0.2.0_amd64.deb";
-        assert_eq!(package_file_name(gh, InstallKind::Deb), "DevsPro_0.2.0_amd64.deb");
+        let gh = "https://github.com/code-vionix/devspro-release/releases/download/v0.1.0/DevsPro_0.1.0_amd64.deb";
+        assert_eq!(package_file_name(gh, InstallKind::Deb), "DevsPro_0.1.0_amd64.deb");
         assert_eq!(package_file_name("https://x.test/DevsPro_0.2.0_x64-setup.exe?sig=1", InstallKind::Nsis), "DevsPro_0.2.0_x64-setup.exe");
         for odd in ["https://x.test/a%20b.deb", "https://x.test/", "https://x.test/pkg.rpm", "https://x.test/.deb", "https://x.test/..%2f.deb"] {
             assert_eq!(package_file_name(odd, InstallKind::Deb), "DevsPro-update.deb", "{odd}");

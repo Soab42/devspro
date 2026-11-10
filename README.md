@@ -135,4 +135,4 @@ by tests in `src/ui/conventions.test.ts` rather than by review:
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+CodeVionix License — see [LICENSE](LICENSE). Copyright © 2026 CodeVionix. All rights reserved.

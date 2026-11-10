@@ -75,7 +75,7 @@ from `cargo build` — 8 MB unstripped instead of a few hundred KB.
 | --- | --- |
 | `/usr/bin/devsuite` | Main binary |
 | `/usr/bin/ldm-helper` | Privileged helper, invoked via `pkexec` |
-| `/usr/share/polkit-1/actions/com.soab.devsuite.policy` | Authorises the helper |
+| `/usr/share/polkit-1/actions/com.codevionix.devspro.policy` | Authorises the helper |
 | `/usr/share/applications/DevsPro.desktop` | Menu entry (`Name=DevsPro`, `Exec=devsuite`) |
 | `/usr/share/icons/hicolor/*/apps/devsuite.png` | Icons |
 
@@ -177,55 +177,36 @@ way to confirm the helper is where the app expects and that elevation works.
 
 ## Releasing an update
 
-Installed copies check `https://soab42.github.io/devspro/latest.json` (the
-`site/` folder, deployed by `.github/workflows/pages.yml`; GitHub redirects it
-to `https://devspro.codevionix.com/latest.json`) a little after they
-start and every six hours, and from Settings → Updates. The feed is in the
-shape Tauri's updater reads; each package in it is a GitHub release asset with
-a minisign signature.
+Installed copies check `https://devspro.codevionix.com/latest.json` a little
+after they start and every six hours, and from Settings → Updates. The feed is
+in the shape Tauri's updater reads; each package in it is a release asset of
+the public repository `code-vionix/devspro-release`, with a minisign signature.
+That repository holds only a README and the LICENSE, so a release's automatic
+"Source code" archives contain nothing from this one.
+
+The website, the changelog and the feed are the `site/` folder, served from
+the VPS behind `devspro.codevionix.com`. Deploying it is a separate step.
 
 ```sh
 npm run release:version 0.2.0   # every version field, and dates CHANGELOG's "Unreleased"
 npm run package                 # on each platform: .deb + .rpm on Linux, the .exe on Windows
 npm run release:feed            # signs this machine's bundles into site/latest.json
-npm run release:publish         # creates the GitHub release v0.2.0, or adds to it
-git add -A && git commit -m "Release 0.2.0" && git push   # Pages publishes the feed
+npm run release:publish         # creates the release v0.2.0 in code-vionix/devspro-release, or adds to it
+git add -A && git commit -m "Release 0.2.0" && git push
+# then deploy site/ to devspro.codevionix.com
 ```
 
 Run `release:feed` and `release:publish` on the Linux machine and again on the
-Windows one; the feed keeps both platforms' entries for the same version. Push
-`site/latest.json` only after every package it names is uploaded — a copy that
-sees the feed downloads at once.
+Windows one; the feed keeps both platforms' entries for the same version.
+Deploy `site/latest.json` only after every package it names is uploaded — a
+copy that sees the feed downloads at once.
 
-### Windows from GitHub Actions
+### GitHub Actions
 
-With no Windows machine to hand, do the Linux side as above, push its feed,
-then:
-
-```sh
-gh workflow run release-windows.yml -f tag=v0.2.0
-gh run watch "$(gh run list -w release-windows.yml -L 1 --json databaseId -q '.[0].databaseId')"
-```
-
-`.github/workflows/release-windows.yml` builds the tag on `windows-latest` and
-checks the real helper went into the installer. A second job, on a fresh Linux
-runner, takes the `.exe`, runs the same `release:feed` and `release:publish` on
-main, pushes `site/latest.json` and starts the Pages deploy (a push made with
-the workflow's own token doesn't start it). It refuses to start until the
-release exists and main's feed is for that version, so the Linux entries are
-never dropped.
-
-It signs with the repository secret `TAURI_SIGNING_PRIVATE_KEY`, set once from
-the key file. Only the second job sees it, and that job runs no third-party
-actions and no npm install scripts:
-
-```sh
-gh secret set TAURI_SIGNING_PRIVATE_KEY -R Soab42/devspro < ~/.tauri/devspro-updater.key
-```
-
-Nobody has run the installer it builds before it ships, so install it on a
-Windows machine afterwards and run Settings → Elevation helper → **Test
-elevation**.
+`.github/workflows/pages.yml` and `release-windows.yml` were written for
+GitHub Pages and for releases in this repository. Both are disabled on GitHub
+and have to be rewritten for the VPS and `code-vionix/devspro-release` before
+they run again.
 
 ### The signing key
 

@@ -8,7 +8,8 @@
 //
 // `feed` runs on each platform's build machine: Linux adds the .deb and .rpm, Windows the
 // setup .exe. Entries for the same version are merged, so the order doesn't matter.
-// Nothing here pushes; site/latest.json reaches installed copies when it's pushed to main.
+// Nothing here deploys: site/latest.json reaches installed copies once site/ is deployed to
+// https://devspro.codevionix.com — only after every package it names is uploaded.
 
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync, mkdtempSync } from "node:fs";
@@ -18,7 +19,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const REPO = "Soab42/devspro";
+const REPO = "code-vionix/devspro-release";
 const BUNDLE = join(ROOT, "src-tauri/target/release/bundle");
 const PUBLIC_KEY_FILE = join(ROOT, "src-tauri/updater.pub");
 const FEED_FILE = join(ROOT, "site/latest.json");
@@ -238,7 +239,7 @@ function writeFeed() {
   });
   console.log(`Wrote site/latest.json for ${version}: ${Object.keys(platforms).join(", ")}.`);
   writeChangelogJson();
-  console.log("Next: npm run release:publish, then commit and push site/ — installed copies see the update once Pages deploys it.");
+  console.log("Next: npm run release:publish, then deploy site/ to devspro.codevionix.com — installed copies see the update from then on.");
 }
 
 /* ------------------------------------------------------------------ publish -- */
@@ -259,7 +260,7 @@ function publish() {
     writeFileSync(notes, parseChangelog(read(CHANGELOG_MD)).find((r) => r.version === version)?.body ?? "");
     run("gh", ["release", "create", tag, ...assets, "--title", `DevsPro ${version}`, "--notes-file", notes, "-R", REPO]);
   }
-  console.log(`Release ${tag} has ${files.map((f) => basename(f)).join(", ")}. Now commit and push site/latest.json.`);
+  console.log(`Release ${tag} has ${files.map((f) => basename(f)).join(", ")}. Now deploy site/ (with latest.json) to devspro.codevionix.com.`);
 }
 
 /* --------------------------------------------------------------------- main -- */

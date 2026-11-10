@@ -3,27 +3,19 @@
 Everything for the launch: the listing copy, the images, the website
 switches, and a checklist for before, on and after launch day.
 
-The website lives in [`site/`](../site) and is deployed to GitHub Pages by
-[`.github/workflows/pages.yml`](../.github/workflows/pages.yml) on every push to
-`main` that touches `site/`. Its URL is `https://devspro.codevionix.com/`
-(`https://soab42.github.io/devspro/` redirects there).
+The website lives in [`site/`](../site) and is served from the CodeVionix VPS
+at `https://devspro.codevionix.com/`. Deploying it is a manual step.
 
-## Read this first: the repository is private
+## Where things live
 
-`github.com/Soab42/devspro` is private today, and two things the launch depends
-on don't work from a private repository on a free plan:
-
-- **GitHub Pages.** A private repository needs GitHub Pro, Team or Enterprise
-  to publish a Pages site.
-- **Downloads and updates.** Release files on a private repository return 404
-  to everyone who isn't signed in with access. The site's Download buttons
-  and the in-app updater both fetch from GitHub Releases.
-
-So before launch, either make the repository public (Settings → General →
-Danger Zone → Change visibility), or host the site and the release files
-somewhere public and update the URLs (see [Changing the site's address](#changing-the-sites-address)).
-The site's copy ("Source on GitHub", "View on GitHub", MIT licensed) assumes the
-repository is public.
+- **Source code:** `github.com/code-vionix/devspro`, private. It stays private;
+  DevsPro is free to use under the CodeVionix License, not open source.
+- **Installers:** release assets of the public repository
+  `github.com/code-vionix/devspro-release`, which holds only a README and the
+  LICENSE. Its releases' automatic "Source code" archives contain nothing from
+  the private repository.
+- **Website, changelog and update feed:** `site/`, on the VPS. The in-app
+  updater reads `https://devspro.codevionix.com/latest.json`.
 
 ## The listing
 
@@ -40,15 +32,15 @@ repository is public.
 
 **Description** (260 characters at most; this one is 256):
 
-> DevsPro runs your local dev stack from one app on Linux and Windows: nginx sites with trusted HTTPS, Docker, databases, workers, mail, logs, ports, SSH and a terminal. Elevated actions go through one small helper with a fixed list of operations. Free, MIT.
+> DevsPro runs your local dev stack from one app on Linux and Windows: nginx sites with trusted HTTPS, Docker, databases, workers, mail, logs, ports, SSH and a terminal. Elevated actions go through one small helper with a fixed list of operations. Free to use.
 
-**Links:** website `https://devspro.codevionix.com/`, GitHub
-`https://github.com/Soab42/devspro`.
+**Links:** website `https://devspro.codevionix.com/`, downloads
+`https://github.com/code-vionix/devspro-release/releases`.
 
-**Pricing:** Free. **Open source:** yes, once the repository is public.
+**Pricing:** Free. **Open source:** no. DevsPro is free to use under the CodeVionix License.
 
 **Topics** (choose from Product Hunt's list when you create the post):
-Developer Tools, Linux, Windows, Open Source, Productivity.
+Developer Tools, Linux, Windows, Productivity.
 
 **Platforms:** Linux and Windows (desktop, 64-bit). Not macOS: it is
 unfinished, so don't list it.
@@ -99,15 +91,15 @@ fill in; the rest describes what the app does today.
 >
 > The part I care most about is how it uses root and administrator rights. The app itself never runs elevated. Anything that needs it goes through one small helper, started with `pkexec` on Linux and a UAC prompt on Windows, that can only do a fixed list of operations: write a file under one allowed prefix, sync a marked block in the hosts file, reload nginx, trust the local CA, and a few more. There is no "run this command" operation. Updates are signed, and the helper checks the signature itself, and refuses downgrades, before it installs anything.
 >
-> It's free and MIT licensed, for Linux (`.deb` and `.rpm`) and Windows (an installer). Every module works on both; where Windows genuinely differs, like PHP running as `php-cgi.exe` or Firefox needing one setting to trust the local CA, the site and the app say so. One honest caveat: the Windows installer isn't code-signed yet, so SmartScreen warns the first time; More info, then Run anyway. I'd love to hear what you'd want it to manage next, and what broke on your distro or Windows setup.
+> It's free to use, for Linux (`.deb` and `.rpm`) and Windows (an installer). Every module works on both; where Windows genuinely differs, like PHP running as `php-cgi.exe` or Firefox needing one setting to trust the local CA, the site and the app say so. One honest caveat: the Windows installer isn't code-signed yet, so SmartScreen warns the first time; More info, then Run anyway. I'd love to hear what you'd want it to manage next, and what broke on your distro or Windows setup.
 
 Product Hunt's rules forbid asking for upvotes, here or anywhere else. Ask
 for feedback and questions instead.
 
 ## Website switches
 
-All in [`site/assets/config.js`](../site/assets/config.js). Commit and push to
-`main`; the workflow redeploys in about a minute.
+All in [`site/assets/config.js`](../site/assets/config.js). Commit, then deploy
+`site/` to the VPS again.
 
 | Setting | Effect |
 | --- | --- |
@@ -128,7 +120,7 @@ The post ID is in the embed code Product Hunt gives you for the post
 
 Don't edit either by hand; edit `CHANGELOG.md` and re-run the release script.
 When `latest.json` has no package for a format, or doesn't load, that format's
-Download buttons fall back to `https://github.com/Soab42/devspro/releases/latest`.
+Download buttons fall back to `https://github.com/code-vionix/devspro-release/releases/latest`.
 
 The landing page guesses the visitor's system before it paints (`data-os` on
 `<html>`, from `navigator.userAgentData.platform`, then `navigator.platform`
@@ -141,11 +133,8 @@ Linux / Windows tabs open on the same guess.
 
 ### Two weeks before
 
-- [ ] Make the repository public, or decide where the site and the release
-      files will live instead (see the top of this file).
-- [ ] Enable Pages: repository Settings → Pages → Build and deployment →
-      Source: **GitHub Actions**. Then run the "Deploy site" workflow (Actions
-      tab → Deploy site → Run workflow) and open the site.
+- [ ] Deploy `site/` to the VPS and open `https://devspro.codevionix.com/`.
+      Configure the web server to serve `404.html` for missing paths.
 - [ ] Ship the first release that has in-app updates, using
       `scripts/release.mjs`. Everyone who installed an earlier version
       installs this one by hand; after that they update in-app.
@@ -157,7 +146,7 @@ Linux / Windows tabs open on the same guess.
       npx tauri signer sign -f <path-to-private-key> DevsPro_<version>_x64-setup.exe
       ```
 
-      and upload the `.exe` and its signature to the same GitHub release as
+      and upload the `.exe` and its signature to the same `devspro-release` release as
       the Linux packages **before** the new `latest.json` goes live. Otherwise
       Windows users get a feed entry pointing at a file that isn't there yet.
 - [ ] On the live site, check that `latest.json` lists all three packages
@@ -215,25 +204,16 @@ its static text.
 
 ## Changing the site's address
 
-The site is at `https://devspro.codevionix.com/`, a custom domain on GitHub
-Pages. That address is written in:
+The address `https://devspro.codevionix.com/` is written in:
 
 - the `canonical`, `og:url`, `og:image` and `twitter:image` tags in
   `site/index.html` and `site/changelog.html`
 - `site/sitemap.xml` and `site/robots.txt`
-- `site/press/og.html` (the URL printed on the social card, so re-render the
-  images after changing it)
+- `site/press/og.html` (the URL printed on the social card)
+- the updater feed and release-notes URLs compiled into the app
+  (`src-tauri/src/modules/updater/mod.rs`), which read `latest.json` and
+  `changelog.html` from this site
 
-The domain itself is set in Settings → Pages (or
-`gh api -X PUT repos/Soab42/devspro/pages -f cname=<domain>`), not by a
-`site/CNAME` file, which GitHub ignores for a site deployed by a workflow. Its
-DNS record must be a CNAME to `soab42.github.io`, and DNS-only rather than
-proxied if the zone is on Cloudflare, so GitHub can issue the certificate.
-Point the DNS first and set the domain second: from the moment it is set,
-`soab42.github.io/devspro/` redirects to it.
-
-The updater feed URL compiled into the app stays
-`https://soab42.github.io/devspro/latest.json` on purpose. Every installed
-copy asks that address, the redirect carries it to the custom domain, and it
-keeps answering directly if the custom domain is ever removed. So never point
-the custom domain somewhere that doesn't serve this site.
+Moving the site means changing all of these, re-rendering the images, and
+shipping a release with the new feed URL **before** the old address goes away:
+installed copies only ever look at the address they were built with.

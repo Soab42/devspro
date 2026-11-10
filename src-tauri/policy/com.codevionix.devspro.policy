@@ -4,12 +4,12 @@
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
   <vendor>DevsPro</vendor>
-  <vendor_url>https://github.com/Soab42/devspro</vendor_url>
+  <vendor_url>https://devspro.codevionix.com</vendor_url>
 
   <!-- Installed path must match where the deb/rpm bundlers place the `ldm-helper`
        sidecar (see bundle.externalBin in tauri.conf.json): both put external
        binaries in /usr/bin alongside the main executable, unsuffixed. -->
-  <action id="com.soab.devspro.pkexec">
+  <action id="com.codevionix.devspro.pkexec">
     <description>Run the DevsPro privileged helper</description>
     <message>DevsPro needs administrator privileges to update system files (nginx, /etc/hosts, the certificate trust store, or installed packages)</message>
     <!-- Must match the installed icon basename. That comes from the Cargo crate

@@ -1278,8 +1278,8 @@ mod tests {
     #[test]
     fn confd_include_keeps_a_path_with_a_space_one_argument() {
         assert_eq!(
-            confd_include_line("/Users/me/Library/Application Support/com.soab.devspro/nginx/sites/*.conf"),
-            "include \"/Users/me/Library/Application Support/com.soab.devspro/nginx/sites/*.conf\";\n"
+            confd_include_line("/Users/me/Library/Application Support/com.codevionix.devspro/nginx/sites/*.conf"),
+            "include \"/Users/me/Library/Application Support/com.codevionix.devspro/nginx/sites/*.conf\";\n"
         );
         assert_eq!(confd_include_line("/srv/a\"b"), "include \"/srv/a\\\"b\";\n");
     }
@@ -1287,8 +1287,8 @@ mod tests {
     #[test]
     fn apache_include_keeps_a_path_with_a_space_one_argument() {
         assert_eq!(
-            apache_include_line("C:/Users/MD. Talha/AppData/Roaming/com.soab.devspro/apache/devspro.conf"),
-            "Include \"C:/Users/MD. Talha/AppData/Roaming/com.soab.devspro/apache/devspro.conf\"\n"
+            apache_include_line("C:/Users/MD. Talha/AppData/Roaming/com.codevionix.devspro/apache/devspro.conf"),
+            "Include \"C:/Users/MD. Talha/AppData/Roaming/com.codevionix.devspro/apache/devspro.conf\"\n"
         );
         assert_eq!(apache_include_line("/srv/a\"b"), "Include \"/srv/a\\\"b\"\n");
     }

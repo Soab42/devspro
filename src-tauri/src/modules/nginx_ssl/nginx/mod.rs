@@ -169,8 +169,8 @@ mod quoting_tests {
     #[test]
     fn a_path_with_a_space_stays_one_argument() {
         assert_eq!(
-            quoted_config_path("C:/Users/MD. Talha/AppData/Roaming/com.soab.devspro/nginx/sites/*.conf"),
-            r#""C:/Users/MD. Talha/AppData/Roaming/com.soab.devspro/nginx/sites/*.conf""#
+            quoted_config_path("C:/Users/MD. Talha/AppData/Roaming/com.codevionix.devspro/nginx/sites/*.conf"),
+            r#""C:/Users/MD. Talha/AppData/Roaming/com.codevionix.devspro/nginx/sites/*.conf""#
         );
     }
 
