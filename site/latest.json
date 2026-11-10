@@ -1,19 +1,6 @@
 {
-  "version": "0.5.0",
-  "notes": "### New\n- **Windows.** DevsPro now comes for 64-bit Windows as a setup `.exe`. It installs for every user into Program Files, so installing needs an administrator, and anything that needs administrator rights asks through the usual Windows prompt. The installer isn't code-signed yet, so the first time Windows SmartScreen shows \"Windows protected your PC\": choose **More info → Run anyway**.\n\n### Improved\n- SFTP logs in with the keys the terminal's ssh uses. It now also offers the keys `~/.ssh/config` names for a host, as ssh does, so a host you can reach in the terminal opens in the file browser too. When no key works, the error lists the keys in `~/.ssh` that weren't tried, and the terminal sidebar can make one of them the host's key and reconnect. The host form warns when \"SSH agent / default keys\" would leave out a key in `~/.ssh`.\n- A profile no longer needs a name or a password. The welcome screen can be skipped, and a profile without a password opens without asking. An empty name takes your computer account's name. A profile that has a password still asks for it.\n\n### Fixed\n- The terminal's file browser keeps each machine's folder to that machine. Moving between a local shell and an SSH host no longer tries to list one machine's path on the other, and each machine goes back to the folder you last browsed on it.",
-  "pub_date": "2026-11-10T06:31:29Z",
-  "platforms": {
-    "linux-x86_64-deb": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZlhMQm9KUWpjNDZCNnlQdnJ0UEdSMytybVBKQUsvTEYrMHpCYVZ2V1BGaUR2aWxzb2QvM3VKbFBKMnB1cFJCOWMyV1NnYVpvcW1mYUJ1LzZUZTJEdWt3ZU9GT1J2aGdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0MjkyMjg4CWZpbGU6RGV2c1Byb18wLjUuMF9hbWQ2NC5kZWIKVUwxZ1BhNU9XbVo3bGFJTk8yeFkyN3JzTFdwVUVvcEpxNThqK1FVRXh1WUZHZ3RRVEliaUdyblRGMVFmNkRFRm5XQ25tb2FpZ2xhaEZQNUVtaWc4Qnc9PQo=",
-      "url": "https://github.com/Soab42/devspro/releases/download/v0.5.0/DevsPro_0.5.0_amd64.deb"
-    },
-    "linux-x86_64-rpm": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZlhMQm9KUWpjNHczSWlqd0s5eE5PYm9xVFg3Um94N3hJY0pQejNBc2pWMXM2d01ZekJ2RWNwNnQxRVVzaTYybi91T1hVUGVBLzlTV3dyQnJpaHY2S2Z3cnFQTW5TUGdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0MjkyMjg5CWZpbGU6RGV2c1Byby0wLjUuMC0xLng4Nl82NC5ycG0KajdRNVdzbnN1SUVTWHBpQ0QzZ2pmRnUvTDh2b01hZG1iNllXZGVPUzE5SENtTVVsUlc4UWR5QW5WTU1HTHlZZTRMMCsrRVNIempNamUxNlZXN1hzRFE9PQo=",
-      "url": "https://github.com/Soab42/devspro/releases/download/v0.5.0/DevsPro-0.5.0-1.x86_64.rpm"
-    },
-    "windows-x86_64-nsis": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSZlhMQm9KUWpjNHlGd1JHSDAzOUY1WkgyOW9STDVjdVFTZ3doYU5tQjN0K0JrS3BBZDdZdUVTYzdlaGUxdGF3SlpZbkhET3lKa0VWbm5PTlJ4b2JkZEtRcHRiQWlOcndBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0MjkzNzYwCWZpbGU6RGV2c1Byb18wLjUuMF94NjQtc2V0dXAuZXhlCmUxWHNXaEFRcTZOSXUrMFd2OGVSY2ZKK1MrVFl3M0Y4aTVSZTlsc0tSc1hZZm50bGFtN1NFYUZKZUZBdUg2cWREWHFtcTNHTmFMTUNRNUhyR3J6c0FRPT0K",
-      "url": "https://github.com/Soab42/devspro/releases/download/v0.5.0/DevsPro_0.5.0_x64-setup.exe"
-    }
-  }
+  "version": "0.1.0",
+  "notes": "",
+  "pub_date": "2026-11-10T00:00:00Z",
+  "platforms": {}
 }

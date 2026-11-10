@@ -5,7 +5,7 @@
   "use strict";
 
   var config = window.DEVSPRO_SITE || {};
-  var FALLBACK = config.releasesFallback || "https://github.com/Soab42/devspro/releases/latest";
+  var FALLBACK = config.releasesFallback || "https://github.com/code-vionix/devspro-release/releases/latest";
   // Keys of latest.json's "platforms", by package kind.
   var PLATFORMS = { deb: "linux-x86_64-deb", rpm: "linux-x86_64-rpm", exe: "windows-x86_64-nsis" };
   var INSTALL_PREFIX = { deb: "sudo apt install ./", rpm: "sudo dnf install ./", exe: "" };

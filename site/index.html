@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DevsPro: your local dev stack in one window</title>
-  <meta name="description" content="Run nginx or Apache sites with trusted HTTPS, Docker, databases, workers, mail, logs and local LLM traces from one app for Linux and Windows. Elevation only through a small helper. MIT licensed.">
+  <meta name="description" content="Run nginx or Apache sites with trusted HTTPS, Docker, databases, workers, mail, logs and local LLM traces from one app for Linux and Windows. Elevation only through a small helper. Free.">
   <link rel="canonical" href="https://devspro.codevionix.com/">
 
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="DevsPro">
   <meta property="og:title" content="DevsPro: your local dev stack in one window">
-  <meta property="og:description" content="nginx or Apache sites with trusted HTTPS, Docker, databases, workers, mail, logs, ports and LLM traces in one desktop app for Linux and Windows. Free and MIT licensed.">
+  <meta property="og:description" content="nginx or Apache sites with trusted HTTPS, Docker, databases, workers, mail, logs, ports and LLM traces in one desktop app for Linux and Windows. Free to use.">
   <meta property="og:url" content="https://devspro.codevionix.com/">
   <meta property="og:image" content="https://devspro.codevionix.com/assets/og.png">
   <meta property="og:image:width" content="1200">
@@ -39,7 +39,7 @@
     "applicationCategory": "DeveloperApplication",
     "description": "A local development environment manager for Linux and Windows: nginx or Apache sites with locally-trusted HTTPS, Docker, databases, workers, a mail catcher, logs, ports and a local LLM trace collector in one window.",
     "url": "https://devspro.codevionix.com/",
-    "license": "https://opensource.org/licenses/MIT",
+    "license": "https://github.com/code-vionix/devspro-release/blob/main/LICENSE",
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
   }
   </script>
@@ -89,7 +89,7 @@
         </ul>
       </nav>
       <div class="nav-actions">
-        <a class="nav-github" href="https://github.com/Soab42/devspro" data-repo-link aria-label="DevsPro on GitHub">
+        <a class="nav-github" href="https://github.com/code-vionix/devspro-release" data-repo-link aria-label="DevsPro on GitHub">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#github"/></svg>
         </a>
         <a class="btn btn-primary btn-sm" href="#download">
@@ -121,21 +121,21 @@
                visitor's system first as the primary button; with no match,
                or no JavaScript, Linux leads. -->
           <div class="hero-ctas hero-downloads">
-            <a class="btn btn-primary btn-stack cta-linux" href="https://github.com/Soab42/devspro/releases/latest" data-download="deb">
+            <a class="btn btn-primary btn-stack cta-linux" href="https://github.com/code-vionix/devspro-release/releases/latest" data-download="deb">
               <span class="btn-row">
                 <svg class="i" aria-hidden="true"><use href="assets/icons.svg#download"/></svg>
                 Download .deb
               </span>
               <small>Ubuntu, Debian, Pop!_OS</small>
             </a>
-            <a class="btn btn-secondary btn-stack cta-linux" href="https://github.com/Soab42/devspro/releases/latest" data-download="rpm">
+            <a class="btn btn-secondary btn-stack cta-linux" href="https://github.com/code-vionix/devspro-release/releases/latest" data-download="rpm">
               <span class="btn-row">
                 <svg class="i" aria-hidden="true"><use href="assets/icons.svg#download"/></svg>
                 Download .rpm
               </span>
               <small>Fedora, RHEL</small>
             </a>
-            <a class="btn btn-secondary btn-stack cta-win" href="https://github.com/Soab42/devspro/releases/latest" data-download="exe">
+            <a class="btn btn-secondary btn-stack cta-win" href="https://github.com/code-vionix/devspro-release/releases/latest" data-download="exe">
               <span class="btn-row">
                 <svg class="i" aria-hidden="true"><use href="assets/icons.svg#download"/></svg>
                 Download .exe
@@ -144,9 +144,9 @@
             </a>
           </div>
           <div class="hero-meta">
-            <span><svg class="i" aria-hidden="true"><use href="assets/icons.svg#badge-check"/></svg>Free, MIT licensed</span>
+            <span><svg class="i" aria-hidden="true"><use href="assets/icons.svg#badge-check"/></svg>Free, CodeVionix License</span>
             <span><svg class="i" aria-hidden="true"><use href="assets/icons.svg#refresh-cw"/></svg>Signed in-app updates</span>
-            <span><svg class="i" aria-hidden="true"><use href="assets/icons.svg#github"/></svg><a href="https://github.com/Soab42/devspro" data-repo-link>Source on GitHub</a></span>
+            <span><svg class="i" aria-hidden="true"><use href="assets/icons.svg#github"/></svg><a href="https://github.com/code-vionix/devspro-release/releases">Releases on GitHub</a></span>
           </div>
           <div class="ph-badge" data-ph-badge>
             <a href="#" data-ph-link>
@@ -693,12 +693,12 @@ server: nginx</div>
         <div>
           <div class="code-label"><svg class="i" aria-hidden="true"><use href="assets/icons.svg#file-signature"/></svg>What the helper receives when you add a site on Linux</div>
 <pre class="code" aria-label="Example operation manifest"><code>{
-  <span class="k">"allowed_write_prefix"</span>: <span class="s">"/home/you/.local/share/com.soab.devspro"</span>,
+  <span class="k">"allowed_write_prefix"</span>: <span class="s">"/home/you/.local/share/com.codevionix.devspro"</span>,
   <span class="k">"operations"</span>: [
     { <span class="k">"type"</span>: <span class="s">"EnsureNginxConfDInclude"</span>,
       <span class="k">"conf_d_dir"</span>: <span class="s">"/etc/nginx/conf.d"</span>,
       <span class="k">"sites_glob"</span>:
-        <span class="s">"/home/you/.local/share/com.soab.devspro/nginx/sites/*.conf"</span> },
+        <span class="s">"/home/you/.local/share/com.codevionix.devspro/nginx/sites/*.conf"</span> },
     { <span class="k">"type"</span>: <span class="s">"SyncMarkedBlock"</span>,
       <span class="k">"file_path"</span>: <span class="s">"/etc/hosts"</span>,
       <span class="k">"marker_begin"</span>: <span class="s">"# &gt;&gt;&gt; devspro (do not edit this block manually) &gt;&gt;&gt;"</span>,
@@ -810,7 +810,7 @@ server: nginx</div>
                   <svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span>Copy</span>
                 </button>
               </div>
-              <a class="btn btn-primary" href="https://github.com/Soab42/devspro/releases/latest" data-download="deb">
+              <a class="btn btn-primary" href="https://github.com/code-vionix/devspro-release/releases/latest" data-download="deb">
                 <svg class="i" aria-hidden="true"><use href="assets/icons.svg#download"/></svg>
                 <span data-filename="deb">Download .deb</span>
               </a>
@@ -824,7 +824,7 @@ server: nginx</div>
                   <svg class="i" aria-hidden="true"><use href="assets/icons.svg#copy"/></svg><span>Copy</span>
                 </button>
               </div>
-              <a class="btn btn-primary" href="https://github.com/Soab42/devspro/releases/latest" data-download="rpm">
+              <a class="btn btn-primary" href="https://github.com/code-vionix/devspro-release/releases/latest" data-download="rpm">
                 <svg class="i" aria-hidden="true"><use href="assets/icons.svg#download"/></svg>
                 <span data-filename="rpm">Download .rpm</span>
               </a>
@@ -847,7 +847,7 @@ server: nginx</div>
                 <li><strong>If SmartScreen says &ldquo;Windows protected your PC&rdquo;,</strong> choose More&nbsp;info, then Run&nbsp;anyway. The installer isn't code-signed yet, so you'll see this the first time.</li>
                 <li><strong>No WebView2? It's fetched for you.</strong> If Microsoft Edge WebView2 is missing, the installer downloads it.</li>
               </ol>
-              <a class="btn btn-primary" href="https://github.com/Soab42/devspro/releases/latest" data-download="exe">
+              <a class="btn btn-primary" href="https://github.com/code-vionix/devspro-release/releases/latest" data-download="exe">
                 <svg class="i" aria-hidden="true"><use href="assets/icons.svg#download"/></svg>
                 <span data-filename="exe">Download for Windows</span>
               </a>
@@ -892,7 +892,7 @@ server: nginx</div>
           </details>
           <details>
             <summary>Does it send anything anywhere?<svg class="i" aria-hidden="true"><use href="assets/icons.svg#chevron-down"/></svg></summary>
-            <div class="answer"><p>No telemetry and no online account. Apart from the update check, DevsPro only goes online when you ask it to, for example to install a tool or open a tunnel. LLM Traces only takes traces from this machine and its Docker containers, and keeps them there. Your profile is local too, and its name and password are optional. Your sites, services and settings stay on your machine (in <code>~/.local/share/com.soab.devspro</code> on Linux), and Settings&nbsp;→ Backup&nbsp;&amp;&nbsp;restore exports them to one file.</p></div>
+            <div class="answer"><p>No telemetry and no online account. Apart from the update check, DevsPro only goes online when you ask it to, for example to install a tool or open a tunnel. LLM Traces only takes traces from this machine and its Docker containers, and keeps them there. Your profile is local too, and its name and password are optional. Your sites, services and settings stay on your machine (in <code>~/.local/share/com.codevionix.devspro</code> on Linux), and Settings&nbsp;→ Backup&nbsp;&amp;&nbsp;restore exports them to one file.</p></div>
           </details>
           <details>
             <summary>How do updates work?<svg class="i" aria-hidden="true"><use href="assets/icons.svg#chevron-down"/></svg></summary>
@@ -900,7 +900,7 @@ server: nginx</div>
           </details>
           <details>
             <summary>What does it cost?<svg class="i" aria-hidden="true"><use href="assets/icons.svg#chevron-down"/></svg></summary>
-            <div class="answer"><p>Nothing. DevsPro is free and released under the MIT license.</p></div>
+            <div class="answer"><p>Nothing. DevsPro is free to use, under the CodeVionix License.</p></div>
           </details>
           <details>
             <summary>Where did the HTTP client, Browser and Remote Desktop go?<svg class="i" aria-hidden="true"><use href="assets/icons.svg#chevron-down"/></svg></summary>
@@ -925,9 +925,9 @@ server: nginx</div>
             <svg class="i" aria-hidden="true"><use href="assets/icons.svg#download"/></svg>
             Download DevsPro
           </a>
-          <a class="btn btn-secondary" href="https://github.com/Soab42/devspro" data-repo-link>
+          <a class="btn btn-secondary" href="https://github.com/code-vionix/devspro-release/releases">
             <svg class="i" aria-hidden="true"><use href="assets/icons.svg#github"/></svg>
-            View on GitHub
+            Releases on GitHub
           </a>
         </div>
       </div>
@@ -943,8 +943,8 @@ server: nginx</div>
       <ul class="footer-links">
         <li><a href="changelog.html">Changelog</a></li>
         <li><a href="#download">Download</a></li>
-        <li><a href="https://github.com/Soab42/devspro" data-repo-link>GitHub</a></li>
-        <li><a href="https://github.com/Soab42/devspro/blob/main/LICENSE" data-license-link>MIT License</a></li>
+        <li><a href="https://github.com/code-vionix/devspro-release" data-repo-link>GitHub</a></li>
+        <li><a href="https://github.com/code-vionix/devspro-release/blob/main/LICENSE" data-license-link>CodeVionix License</a></li>
       </ul>
       <span>© <span data-year>2026</span> CodeVionix</span>
     </div>

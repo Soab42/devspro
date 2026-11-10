@@ -111,7 +111,7 @@
 
   function fail() {
     var host = document.querySelector("[data-releases]");
-    var releases = (config.repo || "https://github.com/Soab42/devspro").replace(/\/$/, "") + "/releases";
+    var releases = (config.repo || "https://github.com/code-vionix/devspro-release").replace(/\/$/, "") + "/releases";
     if (host) {
       host.innerHTML = '<p class="state">The release notes didn\'t load. They are also on ' +
         '<a href="' + escapeHtml(releases) + '">GitHub Releases</a>.</p>';
