@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useConfirm } from "../../../app/ConfirmContext";
@@ -25,9 +25,17 @@ import {
 } from "../../../ui";
 import { Icon } from "../../../ui/Icon";
 import { Bot, Download, ExternalLink, FolderOpen, Pencil, Plus, RefreshCw, Sparkles, Trash2, X } from "../../../ui/icons";
-import type { PtyCommand } from "../../ssh/api";
 import { AgentStatus, deleteCustomAgent, listAgents } from "../api";
 import CustomAgentForm from "../components/CustomAgentForm";
+import {
+  type AgentSession,
+  addAgentSession,
+  closeAgentSession,
+  endAgentTerminals,
+  markAgentExited,
+  setAgentView,
+  useAiSessions,
+} from "../sessionStore";
 import { baseName, groupAgents, installCommand, launchCommand, rememberProject, sessionTitle } from "../utils";
 
 /* Lazy: xterm.js is a few hundred kB that only a running session needs. */
@@ -55,32 +63,20 @@ function write(key: string, value: string | null) {
   }
 }
 
-/** One agent running (or its installer) in its own tab. */
-interface AgentSession {
-  id: string;
-  agentId: string;
-  title: string;
-  command: PtyCommand;
-  kind: "run" | "install";
-  exited: boolean;
-}
-
-/** The tab in front: the agents catalog, or one running session. */
-type View = "agents" | { session: string };
-
 /**
  * The AI agents module, laid out like an editor: a tab strip across the top
  * with the catalog as the first tab and every launched agent as a tab of its
- * own. Sessions stay mounted while another tab is in front, so nothing
- * running is interrupted.
+ * own. Sessions stay mounted while another tab is in front, and live in a
+ * store outside React (`../sessionStore`), so leaving the page doesn't stop
+ * them either: they keep running in the background, like terminals.
  */
 export default function AiPage() {
   const module = useModule("ai");
   const confirmAction = useConfirm();
   const agents = useResource(listAgents);
 
-  const [view, setView] = useState<View>("agents");
-  const [sessions, setSessions] = useState<AgentSession[]>([]);
+  const { sessions, view } = useAiSessions();
+  const setView = setAgentView;
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState<{ agent?: AgentStatus } | null>(null);
 
@@ -106,10 +102,18 @@ export default function AiPage() {
     if (typeof picked === "string") chooseProject(picked);
   }
 
-  function startSession(session: AgentSession) {
-    setSessions((prev) => [...prev, session]);
-    setView({ session: session.id });
-  }
+  const startSession = addAgentSession;
+  const closeSession = closeAgentSession;
+
+  // A tab closed while its terminal was on screen: the terminal is kept
+  // (`persist`) when it unmounts, so it is ended here, once it has.
+  const sessionIds = useRef(sessions.map((s) => s.id));
+  useEffect(() => {
+    const now = new Set(sessions.map((s) => s.id));
+    const gone = sessionIds.current.filter((id) => !now.has(id));
+    sessionIds.current = [...now];
+    endAgentTerminals(gone);
+  }, [sessions]);
 
   function launch(agent: AgentStatus) {
     const extra = readJson<string>(argsKey(agent.id), "");
@@ -135,24 +139,15 @@ export default function AiPage() {
     });
   }
 
-  const onSessionExit = useCallback(
-    (id: string) => {
-      setSessions((prev) => prev.map((s) => (s.id === id ? { ...s, exited: true } : s)));
-      // An installer finishing is what changes an agent's installed state.
-      if (sessions.find((s) => s.id === id)?.kind === "install") void agents.refresh();
-    },
-    [sessions, agents],
-  );
-
-  function closeSession(id: string) {
-    const index = sessions.findIndex((s) => s.id === id);
-    const remaining = sessions.filter((s) => s.id !== id);
-    setSessions(remaining);
-    if (activeSessionId === id) {
-      // Like an editor: the neighbour to the left takes over, else the catalog.
-      const next = remaining[Math.max(0, index - 1)];
-      setView(next ? { session: next.id } : "agents");
-    }
+  /**
+   * Also runs after the page is left: the kept terminal still calls the last
+   * callbacks it was given. The store records the exit either way; the agent
+   * list is fetched afresh when the page comes back.
+   */
+  function onSessionExit(session: AgentSession) {
+    markAgentExited(session.id);
+    // An installer finishing is what changes an agent's installed state.
+    if (session.kind === "install") void agents.refresh();
   }
 
   async function removeCustom(agent: AgentStatus) {
@@ -313,7 +308,8 @@ export default function AiPage() {
                     command={s.command}
                     active={active}
                     focused={active}
-                    onExit={() => onSessionExit(s.id)}
+                    persist
+                    onExit={() => onSessionExit(s)}
                     onError={setError}
                   />
                 </Suspense>
