@@ -1,7 +1,7 @@
-import { useState } from "react";
-import { useAuth } from "../../../auth/AuthContext";
+import { useEffect, useState } from "react";
+import { type HelloStatus, helloStatus, setHello, useAuth } from "../../../auth/AuthContext";
 import { NewPasswordFields, useNewPassword } from "../../../auth/NewPasswordFields";
-import { Button, Callout, Field, Form, Section, Stack, TextInput } from "../../../ui";
+import { Button, Callout, Field, Form, Section, Stack, Switch, TextInput } from "../../../ui";
 import { KeyRound } from "../../../ui/icons";
 
 /** Sets, changes or removes the open profile's password. */
@@ -12,8 +12,30 @@ export default function PasswordSection() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [hello, setHelloState] = useState<HelloStatus | null>(null);
+  const [helloBusy, setHelloBusy] = useState(false);
+  const profileId = profile?.id;
+  useEffect(() => {
+    if (!profileId) return;
+    helloStatus(profileId)
+      .then(setHelloState)
+      .catch(() => setHelloState(null));
+  }, [profileId]);
 
   if (!profile) return null;
+
+  async function toggleHello(on: boolean) {
+    if (!profile) return;
+    setHelloBusy(true);
+    setError(null);
+    try {
+      setHelloState(await setHello(profile.id, on));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setHelloBusy(false);
+    }
+  }
   const hasPassword = profile.has_password;
   const removing = hasPassword && pw.password.length === 0;
 
@@ -64,6 +86,16 @@ export default function PasswordSection() {
             label="New password"
             description={hasPassword ? "Leave empty to remove the password." : undefined}
           />
+
+          {hasPassword && hello?.available && (
+            <Switch
+              checked={hello.enabled}
+              disabled={helloBusy}
+              onChange={(on) => void toggleHello(on)}
+              label="Unlock with Windows Hello"
+              description="Face, fingerprint or PIN instead of the password on the lock screen. The password keeps working; turning this on asks Windows Hello once."
+            />
+          )}
 
           {error && <Callout tone="danger">{error}</Callout>}
           {done && <Callout tone="success">{done}</Callout>}

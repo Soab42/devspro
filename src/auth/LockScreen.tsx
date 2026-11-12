@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useAuth } from "./AuthContext";
+import { useEffect, useState } from "react";
+import { helloStatus, useAuth } from "./AuthContext";
 import {
   Button,
   Callout,
@@ -11,7 +11,7 @@ import {
   Stack,
   TextInput,
 } from "../ui";
-import { Eye, EyeOff, Lock } from "../ui/icons";
+import { Eye, EyeOff, Lock, ScanFace } from "../ui/icons";
 import ResetPassword from "./ResetPassword";
 import "./Auth.css";
 
@@ -23,7 +23,7 @@ function initials(name: string): string {
 }
 
 export default function LockScreen() {
-  const { profiles, unlock, error } = useAuth();
+  const { profiles, unlock, unlockWithHello, error } = useAuth();
   const [profileId, setProfileId] = useState(profiles[0]?.id ?? "");
   const [password, setPassword] = useState("");
   const [reveal, setReveal] = useState(false);
@@ -34,6 +34,32 @@ export default function LockScreen() {
   const activeProfile = profiles.find((p) => p.id === activeId) ?? profiles[0];
   // A profile made without a password opens with a plain "Continue".
   const needsPassword = activeProfile?.has_password ?? true;
+
+  // Windows Hello, where it is set up and turned on for this profile.
+  const [hello, setHello] = useState(false);
+  useEffect(() => {
+    setHello(false);
+    if (!activeId || !needsPassword) return;
+    let current = true;
+    helloStatus(activeId)
+      .then((s) => current && setHello(s.available && s.enabled))
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [activeId, needsPassword]);
+
+  async function handleHello() {
+    if (!activeId) return;
+    setBusy(true);
+    try {
+      await unlockWithHello(activeId);
+    } catch {
+      // surfaced via context `error`
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleSubmit() {
     if (!activeId) return;
@@ -127,6 +153,11 @@ export default function LockScreen() {
               <Button type="submit" variant="primary" size="lg" fullWidth loading={busy} autoFocus={!needsPassword}>
                 {needsPassword ? "Unlock" : "Continue"}
               </Button>
+              {hello && (
+                <Button icon={ScanFace} size="lg" fullWidth disabled={busy} onClick={() => void handleHello()}>
+                  Unlock with Windows Hello
+                </Button>
+              )}
               {needsPassword && (
                 <Button variant="link" fullWidth disabled={busy} onClick={() => setResetting(true)}>
                   Forgot password?

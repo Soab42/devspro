@@ -157,6 +157,18 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Services",
     "Wdk_Foundation",
 ] }
+# Windows Hello for the lock screen (src/auth/hello.rs): WinRT's
+# UserConsentVerifier, put over our window through its interop interface. The
+# same 0.61 that Tauri already pulls in, so nothing new is built.
+windows = { version = "0.61", features = [
+    "Foundation",
+    "Security_Credentials_UI",
+    "Win32_Foundation",
+    "Win32_System_WinRT",
+] }
+# The async operation Hello answers with lives in its own crate since 0.61
+# (also already in the tree).
+windows-future = "0.2"
 
 [workspace]
 members = ["helper"]

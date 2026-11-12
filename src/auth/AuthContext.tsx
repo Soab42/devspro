@@ -11,6 +11,16 @@ export interface Profile {
 
 type AuthStatus = "loading" | "no-profile" | "locked" | "unlocked";
 
+/** Whether Windows Hello is set up here, and allowed to unlock a profile. */
+export interface HelloStatus {
+  available: boolean;
+  enabled: boolean;
+}
+
+export const helloStatus = (profileId: string) => invoke<HelloStatus>("auth_hello_status", { profileId });
+/** Turning it on asks Windows Hello once first. */
+export const setHello = (profileId: string, on: boolean) => invoke<HelloStatus>("auth_set_hello", { profileId, on });
+
 interface AuthState {
   status: AuthStatus;
   profile: Profile | null;
@@ -19,6 +29,8 @@ interface AuthState {
   /** An empty password makes a profile without one; an empty name takes the OS account's. */
   createProfile: (displayName: string, password: string) => Promise<void>;
   unlock: (profileId: string, password: string) => Promise<void>;
+  /** The lock screen's other way in, where it is turned on: Windows Hello. */
+  unlockWithHello: (profileId: string) => Promise<void>;
   /**
    * The lock screen's "Forgot password?": the OS administrator prompt comes
    * up, then the new password (empty for none) is set and the profile opens.
@@ -91,6 +103,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  async function unlockWithHello(profileId: string) {
+    setError(null);
+    try {
+      const unlocked = await invoke<Profile>("auth_unlock_with_hello", { profileId });
+      setProfile(unlocked);
+      setStatus("unlocked");
+    } catch (e) {
+      setError(String(e));
+      throw e;
+    }
+  }
+
   function remember(updated: Profile) {
     setProfile(updated);
     setProfiles((list) => list.map((p) => (p.id === updated.id ? updated : p)));
@@ -123,7 +147,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ status, profile, profiles, error, createProfile, unlock, resetPassword, changePassword, lock }}
+      value={{ status, profile, profiles, error, createProfile, unlock, unlockWithHello, resetPassword, changePassword, lock }}
     >
       {children}
     </AuthContext.Provider>

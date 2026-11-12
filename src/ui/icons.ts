@@ -190,6 +190,7 @@ export {
   FolderSymlink, // file manager: a link to a folder
   StarOff, // file manager: remove from favourites
   Wifi, // host status strip: network
+  ScanFace, // unlock with Windows Hello
   Scissors, // cut to the file clipboard
   Rows2, // SFTP panes stacked
   ChevronsRightLeft, // fold an SFTP pane (side by side)

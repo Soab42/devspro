@@ -160,3 +160,60 @@ describe("Settings → Password", () => {
     expect(screen.getByText("Set password", { selector: "button *, button" })).toBeTruthy();
   });
 });
+
+describe("Windows Hello (#1)", () => {
+  const locked = { ...me, has_password: true };
+
+  it("unlocks from the lock screen where it is turned on", async () => {
+    start({
+      auth_has_profile: true,
+      auth_current_session: null,
+      auth_list_profiles: [locked],
+      auth_hello_status: { available: true, enabled: true },
+      auth_unlock_with_hello: locked,
+    });
+    fireEvent.click(await screen.findByText("Unlock with Windows Hello"));
+    expect(await screen.findByText("unlocked")).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith("auth_unlock_with_hello", { profileId: "p1" });
+    // The password stays the other way in.
+    expect(invoke).not.toHaveBeenCalledWith("auth_unlock", expect.anything());
+  });
+
+  it("isn't offered when it is off, unavailable, or the profile has no password", async () => {
+    start({
+      auth_has_profile: true,
+      auth_current_session: null,
+      auth_list_profiles: [locked],
+      auth_hello_status: { available: true, enabled: false },
+    });
+    expect(await screen.findByText("Unlock")).toBeTruthy();
+    expect(screen.queryByText("Unlock with Windows Hello")).toBeNull();
+    cleanup();
+
+    start({ auth_has_profile: true, auth_current_session: null, auth_list_profiles: [me], auth_hello_status: { available: true, enabled: true } });
+    expect(await screen.findByText("Continue")).toBeTruthy();
+    expect(screen.queryByText("Unlock with Windows Hello")).toBeNull();
+  });
+
+  it("says why when Hello doesn't confirm, and the password still works", async () => {
+    invoke.mockImplementation(async (cmd: string) => {
+      const answers: Record<string, unknown> = {
+        auth_has_profile: true,
+        auth_current_session: null,
+        auth_list_profiles: [locked],
+        auth_hello_status: { available: true, enabled: true },
+      };
+      if (cmd === "auth_unlock_with_hello") throw "Windows Hello was cancelled";
+      return answers[cmd];
+    });
+    render(
+      <AuthProvider>
+        <Gate />
+      </AuthProvider>,
+    );
+    fireEvent.click(await screen.findByText("Unlock with Windows Hello"));
+    expect(await screen.findByText("Windows Hello was cancelled")).toBeTruthy();
+    expect(screen.getByLabelText("Password")).toBeTruthy();
+  });
+});
+

@@ -13,9 +13,10 @@
 //! none. That proves no more than the OS account already proves, which is the
 //! point: the password guards nothing that account can't read anyway, so
 //! whoever can pass that prompt has never been locked out by it. It encrypts
-//! nothing either (see `crate::secrets`), so a reset loses no data. Unlocking
-//! with the OS login itself is still to do: see GitHub issue #1.
+//! nothing either (see `crate::secrets`), so a reset loses no data. Windows
+//! Hello can stand in for the password where it is set up (`hello.rs`).
 
+pub mod hello;
 pub mod model;
 
 use argon2::password_hash::rand_core::OsRng;

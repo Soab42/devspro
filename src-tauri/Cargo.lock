@@ -1049,6 +1049,8 @@ dependencies = [
  "tokio-tungstenite",
  "uuid",
  "webkit2gtk",
+ "windows",
+ "windows-future",
  "windows-sys 0.59.0",
  "wry",
  "zip",
