@@ -146,7 +146,7 @@ export default function BackupRestoreSection() {
       description="Move your sites, workers, preferences and root CA to another machine as one JSON file. Importing only restores the definitions; certificates and nginx configs are re-created from the Sites tab afterwards."
     >
       <Stack gap={4}>
-        <div>
+        <Stack direction="row" wrap gap={3}>
           <Button
             variant="secondary"
             icon={Download}
@@ -154,7 +154,7 @@ export default function BackupRestoreSection() {
             onClick={handleExport}
           >
             Export…
-          </Button>{" "}
+          </Button>
           <Button
             variant="secondary"
             icon={Upload}
@@ -163,7 +163,7 @@ export default function BackupRestoreSection() {
           >
             Import…
           </Button>
-        </div>
+        </Stack>
         {error && (
           <Callout tone="danger" onDismiss={() => setError(null)}>
             {error}

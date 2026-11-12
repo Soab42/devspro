@@ -108,18 +108,22 @@ export default function SettingsPage() {
           icon={Monitor}
           description='Choose how DevsPro looks. "System" follows your OS setting.'
         >
-          <Field label="Theme" inline>
-            {/* Exactly the control in the topbar — they used to be two separate
-                hand-rolled toggles over the same state. */}
-            <ThemeControl iconOnly={false} size="md" />
-          </Field>
-          <Field
-            label="Interface size"
-            inline
-            hint="Scales text, forms and tables. Also Ctrl+Plus, Ctrl+Minus, Ctrl+0 and Ctrl+mouse wheel."
-          >
-            <ZoomControl />
-          </Field>
+          <Stack gap={4}>
+            <Field label="Theme" inline>
+              {/* Exactly the control in the topbar — they used to be two separate
+                  hand-rolled toggles over the same state. */}
+              <ThemeControl iconOnly={false} size="md" />
+            </Field>
+            {/* A description, not a hint: in an inline row a hint sits under the
+                control and its width stretches the control column. */}
+            <Field
+              label="Interface size"
+              inline
+              description="Scales text, forms and tables. Also Ctrl+Plus, Ctrl+Minus, Ctrl+0 and Ctrl+mouse wheel."
+            >
+              <ZoomControl />
+            </Field>
+          </Stack>
         </Section>
 
         <PasswordSection />

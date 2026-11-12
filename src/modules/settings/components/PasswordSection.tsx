@@ -48,16 +48,13 @@ export default function PasswordSection() {
         <Stack gap={4}>
           {hasPassword && (
             <Field label="Current password" htmlFor="settings-current-password">
-              <div className="dt-cell-inline">
-                <TextInput
-                  id="settings-current-password"
-                  type="password"
-                  autoComplete="current-password"
-                  value={current}
-                  onChange={(e) => setCurrent(e.target.value)}
-                  className="u-flex-1"
-                />
-              </div>
+              <TextInput
+                id="settings-current-password"
+                type="password"
+                autoComplete="current-password"
+                value={current}
+                onChange={(e) => setCurrent(e.target.value)}
+              />
             </Field>
           )}
 

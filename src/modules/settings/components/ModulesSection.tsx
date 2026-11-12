@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import { useModules } from "../../../app/ModulesContext";
 import { MODULE_GROUPS, modules } from "../../../app/ModuleRegistry";
-import { Badge, Section, Stack, Switch } from "../../../ui";
+import { Badge, Field, Section, Stack, Switch } from "../../../ui";
 import { Blocks } from "../../../ui/icons";
 
 /**
@@ -28,11 +28,9 @@ export default function ModulesSection() {
           {MODULE_GROUPS.map((group) => {
             const groupModules = modules.filter((m) => m.group === group.id);
             if (groupModules.length === 0) return null;
-            return (
-              <Fragment key={group.id}>
-                {group.label && <p className="u-muted">{group.label}</p>}
-                <Stack gap={4}>
-                  {groupModules.map((m) => (
+            const switches = (
+              <Stack gap={4}>
+                {groupModules.map((m) => (
                     <Switch
                       key={m.id}
                       checked={isEnabled(m.id)}
@@ -49,11 +47,19 @@ export default function ModulesSection() {
                           m.description
                         )
                       }
-                      disabled={m.core}
-                    />
-                  ))}
-                </Stack>
-              </Fragment>
+                    disabled={m.core}
+                  />
+                ))}
+              </Stack>
+            );
+            // A labelled group reads as a heading over its switches, the way
+            // the AI page groups its agents, not as one more muted line.
+            return group.label ? (
+              <Field key={group.id} label={group.label}>
+                {switches}
+              </Field>
+            ) : (
+              <Fragment key={group.id}>{switches}</Fragment>
             );
           })}
         </Stack>
