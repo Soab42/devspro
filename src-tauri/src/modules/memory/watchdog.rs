@@ -50,10 +50,20 @@ pub struct WatchdogConfig {
     pub prefer_idle: bool,
 }
 
+/// Whether the watchdog is on before the user has chosen: on for Linux, where
+/// running out of RAM really freezes the desktop until the kernel's OOM killer
+/// steps in, and off for Windows, where the pagefile absorbs it and closing an
+/// app unasked would surprise people. macOS keeps the old default (on); the
+/// watchdog thread doesn't run there anyway. `os` is a
+/// `std::env::consts::OS` value.
+pub fn default_enabled_for(os: &str) -> bool {
+    os != "windows"
+}
+
 impl Default for WatchdogConfig {
     fn default() -> Self {
         WatchdogConfig {
-            enabled: true,
+            enabled: default_enabled_for(std::env::consts::OS),
             threshold_pct: 95,
             prefer_idle: true,
         }
@@ -69,8 +79,9 @@ impl WatchdogConfig {
     }
 }
 
-/// The saved config, or the default (on, 95 %, idle first) when there is none
-/// or it doesn't parse.
+/// The saved config, or the default (on for Linux, off for Windows, 95 %,
+/// idle first) when there is none or it doesn't parse. A saved `enabled`
+/// always wins; only a missing one falls back to the OS default.
 pub fn load_config(conn: &Connection) -> WatchdogConfig {
     crate::modules::settings::get(conn, CONFIG_KEY)
         .and_then(|raw| serde_json::from_str::<WatchdogConfig>(&raw).ok())
@@ -364,7 +375,7 @@ mod tests {
 
     #[test]
     fn acts_at_the_threshold_with_a_cooldown() {
-        let config = WatchdogConfig::default();
+        let config = WatchdogConfig { enabled: true, ..Default::default() };
         let t0 = Instant::now();
         assert!(!should_act(&config, 94, None, t0));
         assert!(should_act(&config, 95, None, t0));
@@ -376,8 +387,47 @@ mod tests {
     }
 
     #[test]
-    fn config_defaults_on_and_clamps() {
-        assert_eq!(WatchdogConfig::default(), WatchdogConfig { enabled: true, threshold_pct: 95, prefer_idle: true });
+    fn default_is_on_for_linux_and_off_for_windows() {
+        assert!(default_enabled_for("linux"));
+        assert!(!default_enabled_for("windows"));
+        assert!(default_enabled_for("macos"));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn defaults_on_here_on_linux() {
+        assert!(WatchdogConfig::default().enabled);
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);").unwrap();
+        assert!(load_config(&conn).enabled);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn defaults_off_here_on_windows() {
+        assert!(!WatchdogConfig::default().enabled);
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);").unwrap();
+        assert!(!load_config(&conn).enabled);
+    }
+
+    #[test]
+    fn a_saved_choice_beats_the_os_default() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);").unwrap();
+        for enabled in [true, false] {
+            save_config(&conn, WatchdogConfig { enabled, ..Default::default() }).unwrap();
+            assert_eq!(load_config(&conn).enabled, enabled);
+        }
+        // A saved object without `enabled` falls back to the OS default.
+        conn.execute("UPDATE settings SET value = ?1 WHERE key = ?2", (r#"{"threshold_pct":90}"#, CONFIG_KEY)).unwrap();
+        assert_eq!(load_config(&conn).enabled, default_enabled_for(std::env::consts::OS));
+    }
+
+    #[test]
+    fn config_defaults_and_clamps() {
+        let on = default_enabled_for(std::env::consts::OS);
+        assert_eq!(WatchdogConfig::default(), WatchdogConfig { enabled: on, threshold_pct: 95, prefer_idle: true });
         assert_eq!(WatchdogConfig { threshold_pct: 10, ..Default::default() }.clamped().threshold_pct, 50);
         assert_eq!(WatchdogConfig { threshold_pct: 100, ..Default::default() }.clamped().threshold_pct, 99);
         // A partial object (an older or hand-edited value) fills in defaults.
