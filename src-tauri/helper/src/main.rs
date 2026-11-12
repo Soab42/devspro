@@ -113,6 +113,132 @@ fn atomic_write(path: &Path, contents: &str) -> io::Result<()> {
     fs::rename(&tmp_path, path)
 }
 
+/// Gives an existing file new contents, the way that suits it on this OS.
+///
+/// On Windows the hosts file is written in place (see `write_in_place`), because
+/// replacing it by rename fails with "Access is denied" whenever another program
+/// — Laragon, an antivirus, the DNS client — holds it open, even for an admin.
+/// Everything else, and every file on Unix, keeps the atomic temp-file-and-rename.
+fn replace_file(path: &Path, contents: &str) -> io::Result<()> {
+    #[cfg(windows)]
+    if is_hosts_file(path) {
+        return write_in_place(path, contents, Some(&path.with_file_name("hosts.devspro.bak")));
+    }
+    atomic_write(path, contents)
+}
+
+/// Whether `path` names this machine's hosts file. Windows paths compare without
+/// regard to case: the app spells it `C:\WINDOWS\System32\…`, `GetSystemDirectoryW`
+/// may say `C:\Windows\system32\…`.
+#[cfg(windows)]
+fn is_hosts_file(path: &Path) -> bool {
+    let norm = |p: &Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
+    norm(path) == norm(&hosts_path())
+}
+
+/// Overwrites an existing file through a handle on the file itself, instead of
+/// renaming a new one over it. A rename needs DELETE access on the target, which
+/// Windows refuses while any other process has it open without delete sharing; a
+/// plain write only needs the open to be shareable for writing.
+///
+/// The old contents are kept twice over: in `backup` on disk when given (best
+/// effort — a failed backup doesn't block the write), and in memory, put back if
+/// the write fails partway, so the file is never left truncated. A sharing
+/// violation or access denial is retried briefly, since an antivirus scan or a
+/// tool re-reading the file holds it only for a moment.
+#[cfg(windows)]
+fn write_in_place(path: &Path, contents: &str, backup: Option<&Path>) -> io::Result<()> {
+    use std::io::{Seek, SeekFrom, Write};
+
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    const ATTEMPTS: u32 = 4;
+
+    let original = fs::read(path)?;
+    if let Some(backup) = backup {
+        let _ = fs::write(backup, &original);
+    }
+
+    let mut attempt = 1;
+    let mut file = loop {
+        match fs::OpenOptions::new().write(true).open(path) {
+            Ok(f) => break f,
+            Err(e)
+                if attempt < ATTEMPTS
+                    && matches!(e.raw_os_error(), Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)) =>
+            {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            Err(e) => return Err(e),
+        }
+    };
+
+    let write = |file: &mut fs::File, bytes: &[u8]| -> io::Result<()> {
+        file.seek(SeekFrom::Start(0))?;
+        file.write_all(bytes)?;
+        file.set_len(bytes.len() as u64)?;
+        file.sync_all()
+    };
+    if let Err(e) = write(&mut file, contents.as_bytes()) {
+        let _ = write(&mut file, &original);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// A failed write to the hosts file, in words the user can act on. Windows
+/// reports a read-only file, a file another program won't share and one Windows
+/// Security blocked all as bare OS error codes.
+fn hosts_write_error(path: &Path, e: &io::Error) -> String {
+    let shown = path.display();
+    #[cfg(windows)]
+    match e.raw_os_error() {
+        // ERROR_ACCESS_DENIED: what's left once the elevated write is retried.
+        Some(5) => {
+            return format!(
+                "Windows denied the write to {shown} even with administrator rights. It is \
+                 usually marked read-only, locked by a program that manages it (such as \
+                 Laragon or a \"hosts lock\" tool), or protected by security software — \
+                 check its Properties, close that program, or allow the change and try again"
+            )
+        }
+        // ERROR_SHARING_VIOLATION
+        Some(32) => {
+            return format!(
+                "{shown} is in use by another program that won't let it be changed — close \
+                 programs that manage the hosts file (such as Laragon) and try again"
+            )
+        }
+        // ERROR_VIRUS_INFECTED: Microsoft Defender blocks hosts edits it deems a
+        // hijack (e.g. redirecting a well-known domain).
+        Some(225) => {
+            return format!(
+                "Windows Security blocked the write to {shown} (it flags some hosts entries as a hijack) — allow it under Protection history and try again"
+            )
+        }
+        _ => {}
+    }
+    format!("failed to write {shown}: {e}")
+}
+
+/// Whether `path` is the hosts file, on any OS — for picking error wording.
+fn names_hosts_file(path: &Path) -> bool {
+    #[cfg(windows)]
+    return is_hosts_file(path);
+    #[cfg(not(windows))]
+    return path == hosts_path();
+}
+
+/// A failed write to `path`: worded for the hosts file when it is one.
+fn write_error(path: &Path, e: &io::Error) -> String {
+    if names_hosts_file(path) {
+        hosts_write_error(path, e)
+    } else {
+        format!("failed to write {}: {e}", path.display())
+    }
+}
+
 fn write_file_checked(allowed_prefix: &str, path: &str, contents: &str) -> OpResult {
     if !is_within_prefix(allowed_prefix, path) {
         return OpResult {
@@ -220,8 +346,9 @@ fn check_writable(_path: &Path) -> Result<(), String> {
 }
 
 /// Replaces the hosts file wholesale. The path is fixed here rather than taken
-/// from the manifest, and the write is atomic (temp file + rename, mode
-/// preserved) so a crash mid-write cannot leave a truncated hosts file. See
+/// from the manifest. On Unix the write is atomic (temp file + rename, mode
+/// preserved); on Windows it is in place with a rollback (see `replace_file`),
+/// so either way a failed write cannot leave a truncated hosts file. See
 /// `check_localhost` for the per-OS localhost rule.
 fn write_hosts_file(contents: &str) -> OpResult {
     let path = hosts_path();
@@ -235,23 +362,14 @@ fn write_hosts_file(contents: &str) -> OpResult {
     if let Err(message) = check_localhost(&path, contents).and_then(|()| check_writable(&path)) {
         return OpResult { success: false, message };
     }
-    match atomic_write(&path, contents) {
+    match replace_file(&path, contents) {
         Ok(()) => OpResult {
             success: true,
             message: format!("wrote {shown}"),
         },
-        // ERROR_VIRUS_INFECTED: Microsoft Defender blocks hosts edits it deems a
-        // hijack (e.g. redirecting a well-known domain).
-        #[cfg(windows)]
-        Err(e) if e.raw_os_error() == Some(225) => OpResult {
-            success: false,
-            message: format!(
-                "Windows Security blocked the write to {shown} (it flags some hosts entries as a hijack) — allow it under Protection history and try again"
-            ),
-        },
         Err(e) => OpResult {
             success: false,
-            message: format!("failed to write {shown}: {e}"),
+            message: hosts_write_error(&path, &e),
         },
     }
 }
@@ -348,14 +466,19 @@ fn sync_marked_block(file_path: &str, marker_begin: &str, marker_end: &str, bloc
         }
     };
 
-    match atomic_write(path, &new_content) {
+    if names_hosts_file(path) {
+        if let Err(message) = check_writable(path) {
+            return OpResult { success: false, message };
+        }
+    }
+    match replace_file(path, &new_content) {
         Ok(()) => OpResult {
             success: true,
             message: format!("synced marked block in {file_path}"),
         },
         Err(e) => OpResult {
             success: false,
-            message: format!("failed to write {file_path}: {e}"),
+            message: write_error(path, &e),
         },
     }
 }
@@ -397,14 +520,19 @@ fn remove_marked_block(file_path: &str, marker_begin: &str, marker_end: &str) ->
         out.push_str(nl);
     }
 
-    match atomic_write(path, &out) {
+    if names_hosts_file(path) {
+        if let Err(message) = check_writable(path) {
+            return OpResult { success: false, message };
+        }
+    }
+    match replace_file(path, &out) {
         Ok(()) => OpResult {
             success: true,
             message: format!("removed marked block from {file_path}"),
         },
         Err(err) => OpResult {
             success: false,
-            message: format!("failed to write {file_path}: {err}"),
+            message: write_error(path, &err),
         },
     }
 }
@@ -1271,6 +1399,128 @@ mod tests {
         let result = sync_marked_block(file.path(), BEGIN, END, &[]);
         assert!(result.success, "{}", result.message);
         assert_eq!(file.read(), format!("127.0.0.1 localhost\n{BEGIN}\n{END}\n"));
+    }
+
+    // --- Windows: writing the hosts file in place ---------------------------------
+    //
+    // `write_in_place` exists because a rename over a file another process holds
+    // open fails with "Access is denied" even for an administrator (issue: adding a
+    // site failed after accepting UAC). These run on any Windows machine without
+    // elevation: the sharing and read-only rules they exercise don't depend on it.
+
+    #[cfg(windows)]
+    mod in_place {
+        use super::*;
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const SHARE_READ: u32 = 1;
+        const SHARE_WRITE: u32 = 2;
+
+        fn set_readonly(path: &Path, on: bool) {
+            let mut perms = fs::metadata(path).unwrap().permissions();
+            perms.set_readonly(on);
+            fs::set_permissions(path, perms).unwrap();
+        }
+
+        /// What another program holding the hosts file looks like: open for reading,
+        /// sharing read and write but not delete.
+        fn hold_open(path: &Path, share: u32) -> fs::File {
+            fs::OpenOptions::new().read(true).share_mode(share).open(path).unwrap()
+        }
+
+        #[test]
+        fn the_old_rename_fails_while_another_program_holds_the_file() {
+            // The bug itself, kept as a test so the reason for `write_in_place` stays
+            // demonstrable: if this ever starts passing, Windows changed.
+            let file = TempDirFile::with("127.0.0.1 localhost\r\n");
+            let _held = hold_open(&file.file, SHARE_READ | SHARE_WRITE);
+            let err = atomic_write(&file.file, "new").unwrap_err();
+            assert_eq!(err.raw_os_error(), Some(5));
+            let _ = fs::remove_file(file.dir.join(format!(".devspro-tmp-{}", std::process::id())));
+        }
+
+        #[test]
+        fn writes_while_another_program_holds_the_file() {
+            let file = TempDirFile::with("127.0.0.1 localhost\r\n");
+            let _held = hold_open(&file.file, SHARE_READ | SHARE_WRITE);
+            write_in_place(&file.file, "127.0.0.1 localhost\r\n127.0.0.1 a.test\r\n", None).unwrap();
+            assert_eq!(file.read(), "127.0.0.1 localhost\r\n127.0.0.1 a.test\r\n");
+        }
+
+        #[test]
+        fn shorter_contents_leave_no_tail_of_the_old_ones() {
+            let file = TempDirFile::with("127.0.0.1 localhost\r\n127.0.0.1 a-long-hostname.test\r\n");
+            write_in_place(&file.file, "127.0.0.1 localhost\r\n", None).unwrap();
+            assert_eq!(file.read(), "127.0.0.1 localhost\r\n");
+        }
+
+        #[test]
+        fn keeps_a_backup_of_the_old_contents() {
+            let file = TempDirFile::with("old\r\n");
+            let backup = file.dir.join("hosts.devspro.bak");
+            write_in_place(&file.file, "new\r\n", Some(&backup)).unwrap();
+            assert_eq!(fs::read_to_string(&backup).unwrap(), "old\r\n");
+            assert_eq!(file.read(), "new\r\n");
+        }
+
+        #[test]
+        fn a_read_only_file_is_refused_and_left_as_it_was() {
+            let file = TempDirFile::with("old\r\n");
+            set_readonly(&file.file, true);
+            let err = write_in_place(&file.file, "new\r\n", None).unwrap_err();
+            assert_eq!(err.raw_os_error(), Some(5));
+            set_readonly(&file.file, false);
+            assert_eq!(file.read(), "old\r\n");
+        }
+
+        #[test]
+        fn waits_out_a_program_that_briefly_blocks_writers() {
+            let file = TempDirFile::with("old\r\n");
+            let held = hold_open(&file.file, SHARE_READ);
+            let release = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                drop(held);
+            });
+            write_in_place(&file.file, "new\r\n", None).unwrap();
+            release.join().unwrap();
+            assert_eq!(file.read(), "new\r\n");
+        }
+
+        #[test]
+        fn gives_up_on_a_program_that_keeps_blocking_writers() {
+            let file = TempDirFile::with("old\r\n");
+            let _held = hold_open(&file.file, SHARE_READ);
+            let err = write_in_place(&file.file, "new\r\n", None).unwrap_err();
+            assert_eq!(err.raw_os_error(), Some(32));
+            drop(_held);
+            assert_eq!(file.read(), "old\r\n");
+        }
+
+        #[test]
+        fn recognises_the_hosts_file_whatever_the_case() {
+            let hosts = hosts_path();
+            let upper = PathBuf::from(hosts.to_string_lossy().to_uppercase());
+            assert!(is_hosts_file(&hosts));
+            assert!(is_hosts_file(&upper));
+            assert!(!is_hosts_file(&hosts.with_file_name("hosts.ics")));
+        }
+
+        #[test]
+        fn hosts_errors_say_what_to_do() {
+            let hosts = hosts_path();
+            let msg = |code| hosts_write_error(&hosts, &io::Error::from_raw_os_error(code));
+            assert!(msg(5).contains("read-only"), "{}", msg(5));
+            assert!(msg(32).contains("in use by another program"), "{}", msg(32));
+            assert!(msg(225).contains("Windows Security"), "{}", msg(225));
+            assert!(msg(2).starts_with("failed to write"), "{}", msg(2));
+        }
+
+        #[test]
+        fn other_files_keep_the_plain_error() {
+            let file = TempDirFile::with("x");
+            let msg = write_error(&file.file, &io::Error::from_raw_os_error(5));
+            assert!(msg.starts_with("failed to write"), "{msg}");
+        }
     }
 
     // --- RemoveMarkedBlock -------------------------------------------------------
