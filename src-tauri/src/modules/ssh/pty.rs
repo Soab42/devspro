@@ -120,13 +120,16 @@ mod session {
 
 pub type PtyMap = Mutex<HashMap<String, PtyHandle>>;
 
-/// `"local"` for the user's shell, `{ "ssh": "<host id>" }` for a saved host,
-/// `{ "exec": { program, args, cwd } }` for one program (an AI coding agent,
-/// an installer) run in the user's shell environment.
+/// `"local"` for the user's shell, `{ "shell": "<shell id>" }` for one
+/// particular local shell (the side terminal's "new terminal with…"),
+/// `{ "ssh": "<host id>" }` for a saved host, `{ "exec": { program, args, cwd } }`
+/// for one program (an AI coding agent, an installer) run in the user's shell
+/// environment. Both local forms follow the Terminal settings (see `shells.rs`).
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 pub enum PtyCommand {
     Local(String),
+    Shell { shell: String },
     Ssh { ssh: String },
     Exec { exec: ExecSpec },
 }
@@ -304,22 +307,36 @@ fn login_autofill(app: &AppHandle, db: &State<crate::db::Db>, command: &PtyComma
     Some(LoginAutofill::new(&host, password))
 }
 
-fn build_command(db: &State<crate::db::Db>, command: PtyCommand, id: &str) -> Result<CommandBuilder, String> {
+/// The process to start, and anything to tell the user first (a saved shell
+/// or folder that couldn't be used — see `shells::resolve`).
+fn build_command(
+    db: &State<crate::db::Db>,
+    command: PtyCommand,
+    id: &str,
+) -> Result<(CommandBuilder, Vec<String>), String> {
     let home = super::home_dir()?;
     let mut cwd = home.clone();
+    let mut notices = Vec::new();
+    let mut local = |requested: Option<&str>| -> Result<CommandBuilder, String> {
+        let settings = {
+            let conn = db.0.lock().map_err(|e| e.to_string())?;
+            super::shells::TerminalSettings::read(&conn)
+        };
+        let launch = super::shells::resolve(&settings, requested, &home, &super::shells::System);
+        cwd = launch.cwd;
+        notices = launch.notices;
+        let mut cmd = CommandBuilder::new(launch.program);
+        cmd.args(launch.args);
+        Ok(cmd)
+    };
     let mut cmd = match command {
         PtyCommand::Local(tag) => {
             if tag != "local" {
                 return Err(format!("unknown terminal command \"{tag}\""));
             }
-            #[cfg(not(windows))]
-            let (shell, args) = local_shell(std::env::var("SHELL").ok().as_deref());
-            #[cfg(windows)]
-            let (shell, args) = windows_shell();
-            let mut cmd = CommandBuilder::new(shell);
-            cmd.args(args);
-            cmd
+            local(None)?
         }
+        PtyCommand::Shell { shell } => local(Some(&shell))?,
         PtyCommand::Ssh { ssh: host_id } => {
             let host = {
                 let conn = db.0.lock().map_err(|e| e.to_string())?;
@@ -340,6 +357,13 @@ fn build_command(db: &State<crate::db::Db>, command: PtyCommand, id: &str) -> Re
                 return Err("nothing to run".to_string());
             }
             cwd = exec_cwd(exec.cwd.as_deref(), &home);
+            if let Some(asked) = exec.cwd.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+                if cwd == home && std::path::Path::new(asked) != home {
+                    notices.push(format!(
+                        "The folder \"{asked}\" doesn't exist any more, so this started in your home folder."
+                    ));
+                }
+            }
             #[cfg(not(windows))]
             let (shell, args) = {
                 let (shell, _) = local_shell(std::env::var("SHELL").ok().as_deref());
@@ -371,7 +395,7 @@ fn build_command(db: &State<crate::db::Db>, command: PtyCommand, id: &str) -> Re
     // whatever TERM the app inherited (often nothing under a desktop launcher).
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
-    Ok(cmd)
+    Ok((cmd, notices))
 }
 
 #[tauri::command(async)]
@@ -397,8 +421,13 @@ pub fn pty_open(
         PtyCommand::Ssh { ssh } => Some(ssh.clone()),
         _ => None,
     };
-    let cmd = build_command(&db, command, &id)?;
+    let (cmd, notices) = build_command(&db, command, &id)?;
     let (mut handle, mut reader) = spawn(cmd, cols, rows)?;
+    // Said before any of the shell's own output: the frontend subscribes to
+    // the output event before it calls `pty_open`.
+    for notice in &notices {
+        let _ = app.emit(&format!("pty:output:{id}"), STANDARD.encode(super::shells::notice_line(notice)));
+    }
     handle.owner = window.label().to_string();
     #[cfg(windows)]
     let pid = handle.child.process_id();

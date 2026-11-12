@@ -26,6 +26,7 @@ pub mod paste;
 pub mod pty;
 pub mod remote_cwd;
 pub mod session;
+pub mod shells;
 pub mod sftp;
 pub mod stats;
 

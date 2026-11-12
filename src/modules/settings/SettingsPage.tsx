@@ -27,6 +27,7 @@ import {
 import BackupRestoreSection from "./components/BackupRestoreSection";
 import ModulesSection from "./components/ModulesSection";
 import PasswordSection from "./components/PasswordSection";
+import { AiAgentsSection, TerminalSection } from "./components/TerminalSection";
 import UpdatesSection from "./components/UpdatesSection";
 
 export default function SettingsPage() {
@@ -150,6 +151,10 @@ export default function SettingsPage() {
             />
           </Stack>
         </Section>
+
+        <TerminalSection />
+
+        <AiAgentsSection />
 
         <Section
           title="External editor"

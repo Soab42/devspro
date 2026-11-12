@@ -27,6 +27,7 @@ import { Icon } from "../../../ui/Icon";
 import { Bot, Download, ExternalLink, FolderOpen, Pencil, Plus, RefreshCw, Sparkles, Trash2, X } from "../../../ui/icons";
 import { AgentStatus, deleteCustomAgent, listAgents } from "../api";
 import CustomAgentForm from "../components/CustomAgentForm";
+import { aiDefaultFolder } from "../../settings/api";
 import {
   type AgentSession,
   addAgentSession,
@@ -82,6 +83,14 @@ export default function AiPage() {
 
   const [project, setProject] = useState<string | null>(() => readJson<string | null>(PROJECT_KEY, null));
   const [recent, setRecent] = useState<string[]>(() => readJson<string[]>(PROJECTS_KEY, []));
+  // Settings → AI agents: where an agent starts with no project chosen. Null
+  // is the home folder, as it always was.
+  const [defaultDir, setDefaultDir] = useState<string | null>(null);
+  useEffect(() => {
+    aiDefaultFolder()
+      .then(setDefaultDir)
+      .catch(() => undefined);
+  }, []);
 
   const list = agents.data ?? [];
   const groups = groupAgents(list);
@@ -115,13 +124,15 @@ export default function AiPage() {
     endAgentTerminals(gone);
   }, [sessions]);
 
-  function launch(agent: AgentStatus) {
+  async function launch(agent: AgentStatus) {
     const extra = readJson<string>(argsKey(agent.id), "");
+    // Read at launch, so a folder changed in Settings since this page opened applies.
+    const cwd = project ?? (await aiDefaultFolder().catch(() => null));
     startSession({
       id: `ai-${crypto.randomUUID()}`,
       agentId: agent.id,
-      title: sessionTitle(agent.name, project),
-      command: launchCommand(agent, project, extra),
+      title: sessionTitle(agent.name, cwd),
+      command: launchCommand(agent, cwd, extra),
       kind: "run",
       exited: false,
     });
@@ -172,7 +183,7 @@ export default function AiPage() {
   }
 
   const projectOptions = [
-    { value: "", label: "Home directory" },
+    { value: "", label: defaultDir ? `Default folder  (${defaultDir})` : "Home directory" },
     ...recent.map((p) => ({ value: p, label: `${baseName(p)}  (${p})` })),
   ];
 
@@ -269,7 +280,7 @@ export default function AiPage() {
                         <AgentCard
                           key={a.id}
                           agent={a}
-                          onLaunch={() => launch(a)}
+                          onLaunch={() => void launch(a)}
                           onInstall={() => install(a)}
                           onEdit={() => setForm({ agent: a })}
                           onRemove={() => void removeCustom(a)}
@@ -284,7 +295,7 @@ export default function AiPage() {
                           <AgentCard
                             key={a.id}
                             agent={a}
-                            onLaunch={() => launch(a)}
+                            onLaunch={() => void launch(a)}
                             onInstall={() => install(a)}
                             onEdit={() => setForm({ agent: a })}
                             onRemove={() => void removeCustom(a)}

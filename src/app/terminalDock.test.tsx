@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import {
   DOCK_DEFAULT,
@@ -19,13 +19,13 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 let exitDock: (() => void) | null = null;
 vi.mock("../ui/Terminal", () => ({
-  default: ({ id, active, onExit }: { id: string; active?: boolean; onExit?: () => void }) => {
-    exitDock = () => onExit?.();
-    return <div data-testid="terminal" data-id={id} data-active={String(active)} />;
+  default: ({ id, active, command, onExit }: { id: string; active?: boolean; command: unknown; onExit?: () => void }) => {
+    if (active) exitDock = () => onExit?.();
+    return <div data-testid="terminal" data-id={id} data-active={String(active)} data-command={JSON.stringify(command)} />;
   },
 }));
 
-import { TerminalDock } from "./TerminalDock";
+import { TerminalDock, defaultShellLabel, tabLabels } from "./TerminalDock";
 
 describe("clampDock", () => {
   it("keeps the width between the minimum and 70% of the window", () => {
@@ -137,7 +137,7 @@ describe("TerminalDock", () => {
     }
     render(<Harness />);
     const first = (await screen.findByTestId("terminal")).getAttribute("data-id");
-    fireEvent.click(screen.getByRole("button", { name: "End session" }));
+    fireEvent.click(screen.getByRole("button", { name: "End all sessions" }));
     expect(screen.queryByTestId("terminal")).toBeNull();
     act(() => setOpen(true));
     const next = (await screen.findByTestId("terminal")).getAttribute("data-id");
@@ -151,5 +151,99 @@ describe("TerminalDock", () => {
     fireEvent.click(screen.getByRole("button", { name: "Hide terminal" }));
     expect(onClose).toHaveBeenCalled();
     expect(screen.getByTestId("terminal")).toBeDefined();
+  });
+
+  it("starts exactly one shell on first open, even under StrictMode's double effects", async () => {
+    render(<StrictMode>{dock(true)}</StrictMode>);
+    await screen.findByTestId("terminal");
+    expect(screen.getAllByTestId("terminal")).toHaveLength(1);
+    expect(screen.getAllByRole("tab")).toHaveLength(1);
+  });
+
+  it("opens more shells in tabs, keeps them all mounted, and shows only the active one", async () => {
+    render(dock(true));
+    const first = (await screen.findByTestId("terminal")).getAttribute("data-id");
+    fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+    const terminals = screen.getAllByTestId("terminal");
+    expect(terminals).toHaveLength(2);
+    expect(terminals.map((t) => t.getAttribute("data-active"))).toEqual(["false", "true"]);
+    expect(terminals[1].getAttribute("data-command")).toBe('"local"');
+
+    // Back to the first tab: the same session, now in front.
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((t) => t.textContent)).toEqual(["Terminal", "Terminal (2)"]);
+    fireEvent.click(tabs[0]);
+    expect(screen.getAllByTestId("terminal")[0].getAttribute("data-id")).toBe(first);
+    expect(screen.getAllByTestId("terminal")[0].getAttribute("data-active")).toBe("true");
+  });
+
+  it("closing a tab hands over to its neighbour, and closing the last one hides the dock", async () => {
+    const onClose = vi.fn();
+    function Harness() {
+      const [open, set] = useState(true);
+      return (
+        <TerminalDock
+          open={open}
+          width={480}
+          onWidthChange={vi.fn()}
+          onClose={() => {
+            onClose();
+            set(false);
+          }}
+        />
+      );
+    }
+    render(<Harness />);
+    await screen.findByTestId("terminal");
+    fireEvent.click(screen.getByRole("button", { name: "New terminal" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close Terminal (2)" }));
+    expect(screen.getAllByTestId("terminal")).toHaveLength(1);
+    expect(screen.getByTestId("terminal").getAttribute("data-active")).toBe("true");
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close Terminal" }));
+    expect(screen.queryByTestId("terminal")).toBeNull();
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("starts a shell picked from the menu by its id", async () => {
+    invoke.mockImplementation(async (cmd: string) =>
+      cmd === "terminal_shells"
+        ? {
+            shells: [
+              { id: "pwsh", label: "PowerShell 7", program: "pwsh.exe", args: ["-NoLogo"] },
+              { id: "git-bash", label: "Git Bash", program: "bash.exe", args: ["--login", "-i"] },
+            ],
+            default_program: "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+            default_args: ["-NoLogo"],
+          }
+        : null,
+    );
+    render(dock(true));
+    await screen.findByTestId("terminal");
+    await screen.findByRole("tab", { name: "pwsh" });
+    fireEvent.click(screen.getByRole("button", { name: "New terminal with…" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Git Bash" }));
+    const terminals = screen.getAllByTestId("terminal");
+    expect(terminals[1].getAttribute("data-command")).toBe('{"shell":"git-bash"}');
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["pwsh", "Git Bash"]);
+    invoke.mockImplementation(async () => null);
+  });
+});
+
+describe("dock tab labels", () => {
+  it("numbers shells that share a name", () => {
+    expect(tabLabels(["pwsh", "cmd", "pwsh", "pwsh"])).toEqual(["pwsh", "cmd", "pwsh (2)", "pwsh (3)"]);
+  });
+
+  it("names the default shell after the Settings choice, else the system program", () => {
+    const list = {
+      shells: [{ id: "cmd", label: "Command Prompt", program: "cmd.exe", args: [] }],
+      default_program: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+      default_args: [],
+    };
+    expect(defaultShellLabel(list, "cmd")).toBe("Command Prompt");
+    expect(defaultShellLabel(list, null)).toBe("powershell");
+    expect(defaultShellLabel(list, "custom")).toBe("Custom shell");
+    expect(defaultShellLabel(null, null)).toBe("Terminal");
   });
 });

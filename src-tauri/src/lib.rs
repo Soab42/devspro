@@ -396,6 +396,7 @@ pub fn run() {
             ssh::pty::pty_close,
             ssh::pty::pty_adopt,
             ssh::pty::pty_cwd,
+            ssh::shells::terminal_shells,
             ssh::sftp::sftp_connect,
             ssh::remote_cwd::term_remote_cwd,
             ssh::sftp::sftp_trust_host,

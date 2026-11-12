@@ -7,19 +7,25 @@
 }
 
 /* Settings-row layout: label left, control right. */
+/* When the row is too narrow for both — a narrow window, or the page squeezed
+   by the docked terminal — the control wraps under its label instead of
+   crushing the label to a word per line. The media query below can't see
+   that second case: the window is wide, only the page is not. */
 .field-inline {
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-5);
+  gap: var(--space-2) var(--space-5);
 }
 
 .field-inline .field-label-group {
-  flex: 1;
+  flex: 1 1 12rem;
   min-width: 0;
 }
 
 .field-inline .field-control {
   flex: 0 0 auto;
+  max-width: 100%;
 }
 
 .field-label-group {

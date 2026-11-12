@@ -22,7 +22,16 @@ import "./Terminal.css";
  * were attached afterwards, those first bytes would be lost every time.
  */
 
-export type PtyCommand = "local" | { ssh: string } | { exec: { program: string; args: string[]; cwd: string | null } };
+/**
+ * Handed to `pty_open` untouched. `{ shell }` starts one particular local shell
+ * by id (the side terminal's "new terminal with…"); it lives only here, so code
+ * that reads the modules' own `PtyCommand` as local-or-ssh stays exact.
+ */
+export type PtyCommand =
+  | "local"
+  | { shell: string }
+  | { ssh: string }
+  | { exec: { program: string; args: string[]; cwd: string | null } };
 
 export interface TerminalProps {
   /** Client-chosen session id (see above). */
