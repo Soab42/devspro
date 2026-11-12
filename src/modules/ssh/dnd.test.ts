@@ -16,6 +16,13 @@ describe("canMoveInto", () => {
     expect(canMoveInto({ path: "/home/me/src", is_dir: true }, "/home/me/src2")).toBe(true);
   });
 
+  it("understands local Windows paths", () => {
+    expect(canMoveInto({ path: "C:\\Users\\me\\a.txt", is_dir: false }, "C:\\Users\\me")).toBe(false);
+    expect(canMoveInto({ path: "C:\\Users\\me\\src", is_dir: true }, "C:\\Users\\me\\src\\lib")).toBe(false);
+    expect(canMoveInto({ path: "C:\\Users\\me\\src", is_dir: true }, "C:\\Users\\me\\src2")).toBe(true);
+    expect(canMoveInto({ path: "C:\\Users\\me\\a.txt", is_dir: false }, "C:\\Users")).toBe(true);
+  });
+
   it("allows an ordinary move", () => {
     expect(canMoveInto({ path: "/home/me/a.txt", is_dir: false }, "/home/me/docs")).toBe(true);
     expect(canMoveInto({ path: "/home/me/docs/a.txt", is_dir: false }, "/home/me")).toBe(true);

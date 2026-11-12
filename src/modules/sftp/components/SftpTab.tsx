@@ -120,17 +120,19 @@ import {
 import {
   EntrySortKey,
   SortableEntry,
-  baseName,
   errorMessage,
   formatModified,
   formatSize,
   hostLabel,
   joinPath,
-  parentPath,
   sortEntries,
-  splitBreadcrumb,
 } from "../../ssh/utils";
-import { clickSelect } from "../../file-manager/utils";
+import {
+  baseName as localBaseName,
+  clickSelect,
+  joinPath as joinLocalPath,
+} from "../../file-manager/utils";
+import { localPaths, remotePaths, type PanePaths } from "../paths";
 import { countLabel, failureSummary, settleEach, zipName } from "../bulk";
 import { SftpFavouritesStore, normalisePath, useSftpFavourites } from "../favourites";
 import HostPicker from "../../ssh/components/HostPicker";
@@ -452,7 +454,7 @@ function DualPaneBrowser({
     dir: string | null = local.path,
   ) {
     if (dir === null) return;
-    const target = joinPath(dir, entry.name);
+    const target = joinLocalPath(dir, entry.name);
     transfers.enqueue(
       { name: entry.name, direction: "download", source: entry.path },
       (id) => sftpDownload(session.id, entry.path, target, id),
@@ -487,7 +489,7 @@ function DualPaneBrowser({
 
   /** Files dragged in from the desktop, dropped on the remote pane. */
   function uploadFiles(paths: string[], dir: string) {
-    for (const p of paths) uploadEntry({ name: baseName(p), path: p }, dir);
+    for (const p of paths) uploadEntry({ name: localBaseName(p), path: p }, dir);
   }
 
   const localEntries = useMemo(
@@ -563,7 +565,7 @@ function DualPaneBrowser({
       if (!ok) return false;
     }
     for (const entry of entries) {
-      const target = joinPath(dir, entry.name);
+      const target = joinLocalPath(dir, entry.name);
       transfers.enqueue(
         { name: entry.name, direction: "download", source: entry.path },
         async (id) => {
@@ -585,12 +587,12 @@ function DualPaneBrowser({
   async function downloadZip(entries: SftpEntry[]) {
     const target = await save({
       title: "Save as zip",
-      defaultPath: joinPath(local.path ?? localHome, zipName(entries, remote.path, host)),
+      defaultPath: joinLocalPath(local.path ?? localHome, zipName(entries, remote.path, host)),
       filters: [{ name: "Zip archive", extensions: ["zip"] }],
     });
     if (!target) return false;
     transfers.enqueue(
-      { name: baseName(target), direction: "download", source: target },
+      { name: localBaseName(target), direction: "download", source: target },
       async (id) => {
         const { skipped } = await sftpDownloadZip(
           session.id,
@@ -687,6 +689,7 @@ function DualPaneBrowser({
           onToggleFold={() => toggleFold("local")}
           caption={`Local files in ${local.path ?? "/"}`}
           path={local.path}
+          paths={localPaths}
           entries={localEntries}
           loading={local.loading}
           error={local.error}
@@ -760,6 +763,7 @@ function DualPaneBrowser({
           onToggleFold={() => toggleFold("remote")}
           caption={`Files in ${remote.path ?? "/"} on ${session.host.name}`}
           path={remote.path}
+          paths={remotePaths}
           entries={remote.entries}
           loading={remote.loading}
           error={remote.error}
@@ -1185,6 +1189,7 @@ function FilePane<T extends PaneEntry>({
   onToggleFold,
   caption,
   path,
+  paths,
   entries,
   loading,
   error,
@@ -1213,6 +1218,8 @@ function FilePane<T extends PaneEntry>({
   onToggleFold: () => void;
   caption: string;
   path: string | null;
+  /** How this pane's paths split into breadcrumbs and step up a level. */
+  paths: PanePaths;
   entries: T[];
   loading: boolean;
   error: string | null;
@@ -1540,7 +1547,7 @@ function FilePane<T extends PaneEntry>({
     ),
   };
 
-  const crumbs = splitBreadcrumb(path ?? "/");
+  const crumbs = paths.splitBreadcrumb(path ?? "/");
   const shownError = error ?? localError;
 
   const unfoldIcon = layout === "side" ? ChevronsLeftRight : ChevronsUpDown;
@@ -1577,8 +1584,8 @@ function FilePane<T extends PaneEntry>({
               <IconButton
                 icon={ArrowUp}
                 label="Up one level"
-                disabled={path === null || path === "/"}
-                onClick={() => path !== null && onNavigate(parentPath(path))}
+                disabled={path === null || paths.isRoot(path)}
+                onClick={() => path !== null && onNavigate(paths.parentPath(path))}
               />
               <IconButton
                 icon={RefreshCw}

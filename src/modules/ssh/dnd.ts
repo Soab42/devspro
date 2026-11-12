@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
-import { parentPath } from "./utils";
+// Shape-aware helpers: a POSIX path is handled exactly as before, and a local
+// Windows path (`C:\Users\me`) is split on its own separator.
+import { isUnder, parentPath } from "../file-manager/utils";
 
 /**
  * Drag and drop of files between the app's own file views, and in from the
@@ -90,7 +92,7 @@ export function sameOrigin(
  */
 export function canMoveInto(entry: Pick<FileDragPayload, "path" | "is_dir">, dir: string): boolean {
   if (parentPath(entry.path) === dir) return false;
-  if (entry.is_dir && (dir === entry.path || dir.startsWith(`${entry.path}/`))) return false;
+  if (entry.is_dir && isUnder(dir, entry.path)) return false;
   return true;
 }
 
