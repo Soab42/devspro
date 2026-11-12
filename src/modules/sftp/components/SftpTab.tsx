@@ -48,6 +48,7 @@ import {
   ChevronsRightLeft,
   ChevronsUpDown,
   CircleCheck,
+  Copy,
   CircleX,
   Columns2,
   Download,
@@ -56,6 +57,7 @@ import {
   File,
   FileArchive,
   Folder,
+  FolderInput,
   FolderPlus,
   HardDrive,
   House,
@@ -99,6 +101,8 @@ import {
   sftpList,
   sftpMkdir,
   sftpReadFile,
+  sftpCopy,
+  sftpMove,
   sftpRename,
   sftpUpload,
   sftpOpenInEditor,
@@ -138,6 +142,8 @@ import { SftpFavouritesStore, normalisePath, useSftpFavourites } from "../favour
 import HostPicker from "../../ssh/components/HostPicker";
 import { rememberPlace, rememberedPlace, type SftpSessionInfo } from "../sessionStore";
 import EditFileModal from "./EditFileModal";
+import ServerMoveDialog, { type ServerMoveRun } from "./ServerMoveDialog";
+import type { ServerMoveKind } from "../serverMoves";
 import "./SftpTab.css";
 
 export type PaneLayout = "side" | "stack";
@@ -435,6 +441,44 @@ function DualPaneBrowser({
     external?: boolean;
   } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** `settle`: tells the bulk bar whether it ran, so a cancel keeps the selection. */
+  const [serverMove, setServerMove] = useState<{
+    kind: ServerMoveKind;
+    entries: SftpEntry[];
+    settle?: (ran: boolean) => void;
+  } | null>(null);
+  const askServerMove = (kind: ServerMoveKind) => (entries: SftpEntry[]) =>
+    new Promise<boolean>((settle) => setServerMove({ kind, entries, settle }));
+  const listRemote = useCallback((dir: string) => sftpList(session.id, dir), [session.id]);
+
+  /**
+   * Copies or moves on the server, one queued step per entry so each shows
+   * in Transfers; the pane refreshes and says how it went once all are done.
+   */
+  function runServerMoves(kind: ServerMoveKind, runs: ServerMoveRun[], dir: string) {
+    let left = runs.length;
+    let done = 0;
+    const settle = () => {
+      left -= 1;
+      if (left > 0) return;
+      remote.refresh();
+      if (done > 0) setNotice(`${kind === "copy" ? "Copied" : "Moved"} ${countLabel(done)} to ${dir}.`);
+    };
+    for (const run of runs) {
+      transfers.enqueue(
+        { name: run.name, direction: kind, source: run.from },
+        async () => {
+          try {
+            await (kind === "copy" ? sftpCopy : sftpMove)(session.id, run.from, run.to, run.replace);
+            done += 1;
+          } finally {
+            settle();
+          }
+        },
+        () => undefined,
+      );
+    }
+  }
 
   function uploadEntry(
     entry: Pick<PaneEntry, "name" | "path">,
@@ -584,6 +628,72 @@ function DualPaneBrowser({
     return true;
   }
 
+  /**
+   * Uploads each entry, then moves the local copy to the trash once its own
+   * upload has landed — so a failed upload never costs the original, and the
+   * trash can give it back.
+   */
+  async function moveToRemote(entries: FileEntry[]) {
+    const dir = remote.path;
+    if (dir === null) return false;
+    const ok = await confirmAction(
+      `Each item is uploaded to ${dir} on ${host}, then moved to the trash here once it has arrived.`,
+      { title: `Move ${countLabel(entries.length)} to ${host}?`, confirmLabel: "Move" },
+    );
+    if (!ok) return false;
+    for (const entry of entries) {
+      transfers.enqueue(
+        { name: entry.name, direction: "upload", source: entry.path },
+        async (id) => {
+          await sftpUpload(session.id, entry.path, joinPath(dir, entry.name), id);
+          remote.refresh();
+          try {
+            await fmTrash(entry.path);
+          } catch (e) {
+            throw new Error(`Uploaded, but not moved to the trash here: ${errorMessage(e)}`);
+          }
+        },
+        local.refresh,
+      );
+    }
+    return true;
+  }
+
+  async function trashLocal(entries: FileEntry[]) {
+    const ok = await confirmAction(`${countLabel(entries.length)} will be moved to the trash.`, {
+      title: `Move ${countLabel(entries.length)} to the trash?`,
+      confirmLabel: "Trash",
+      danger: true,
+    });
+    if (!ok) return false;
+    const failures = await settleEach(entries, (e) => fmTrash(e.path));
+    local.refresh();
+    if (failures.length > 0) local.setError(failureSummary("move to the trash", failures, entries.length));
+    return true;
+  }
+
+  const localBulk: BulkAction<FileEntry>[] = [
+    {
+      key: "upload",
+      // Short like "Copy to local": the host is named in the pane header.
+      label: "Copy to server",
+      icon: ArrowRight,
+      disabled: remote.path === null,
+      run: async (entries) => {
+        for (const e of entries) uploadEntry(e);
+        return true;
+      },
+    },
+    {
+      key: "move",
+      label: "Move to server",
+      icon: Scissors,
+      disabled: remote.path === null,
+      run: moveToRemote,
+    },
+    { key: "trash", label: "Move to trash", icon: Trash2, danger: true, run: trashLocal },
+  ];
+
   async function downloadZip(entries: SftpEntry[]) {
     const target = await save({
       title: "Save as zip",
@@ -658,6 +768,20 @@ function DualPaneBrowser({
       disabled: local.path === null,
       run: moveToLocal,
     },
+    {
+      key: "server-copy",
+      label: "Copy to…",
+      icon: Copy,
+      disabled: remote.path === null,
+      run: askServerMove("copy"),
+    },
+    {
+      key: "server-move",
+      label: "Move to…",
+      icon: FolderInput,
+      disabled: remote.path === null,
+      run: askServerMove("move"),
+    },
     { key: "zip", label: "Download as zip", icon: FileArchive, run: downloadZip },
     { key: "delete", label: "Delete", icon: Trash2, danger: true, run: deleteRemote },
   ];
@@ -709,6 +833,7 @@ function DualPaneBrowser({
             disabled: remote.path === null,
             onClick: uploadEntry,
           }}
+          bulkActions={localBulk}
           extraTools={
             <>
               <IconButton
@@ -785,6 +910,20 @@ function DualPaneBrowser({
             onClick: downloadEntry,
           }}
           bulkActions={remoteBulk}
+          rowMenu={(entry) => [
+            {
+              key: "server-copy",
+              label: "Copy to…",
+              icon: Copy,
+              onClick: () => setServerMove({ kind: "copy", entries: [entry] }),
+            },
+            {
+              key: "server-move",
+              label: "Move to…",
+              icon: FolderInput,
+              onClick: () => setServerMove({ kind: "move", entries: [entry] }),
+            },
+          ]}
           extraTools={
             <>
               <IconButton
@@ -840,6 +979,24 @@ function DualPaneBrowser({
         transfers={transfers.items}
         onClear={transfers.clearFinished}
       />
+
+      {serverMove && remote.path !== null && (
+        <ServerMoveDialog
+          kind={serverMove.kind}
+          entries={serverMove.entries}
+          host={host}
+          startDir={remote.path}
+          list={listRemote}
+          onRun={(runs, dir) => {
+            serverMove.settle?.(true);
+            runServerMoves(serverMove.kind, runs, dir);
+          }}
+          onClose={() => {
+            serverMove.settle?.(false);
+            setServerMove(null);
+          }}
+        />
+      )}
 
       {editingFavourites && (
         <FavouritesDialog
@@ -978,7 +1135,8 @@ type TransferStatus = "queued" | "running" | "done" | "error";
 interface Transfer {
   id: string;
   name: string;
-  direction: "upload" | "download";
+  /** `copy` and `move` run on the server, between its own folders. */
+  direction: "upload" | "download" | "copy" | "move";
   /** Path of the row it started from, so that row can show a spinner. */
   source: string;
   done: number;
@@ -1120,7 +1278,13 @@ function TransferRow({ transfer: t }: { transfer: Transfer }) {
   const percent =
     t.total > 0 ? (t.done / t.total) * 100 : t.status === "done" ? 100 : 0;
   let status: ReactNode;
+  const onServer = t.direction === "copy" || t.direction === "move";
   if (t.status === "queued") status = <span className="u-muted">Waiting</span>;
+  else if (t.status === "running" && onServer)
+    // Runs on the server in one step: there is nothing to count.
+    status = <span className="u-muted">{t.direction === "copy" ? "Copying…" : "Moving…"}</span>;
+  else if (t.status === "done" && onServer)
+    status = <span className="u-muted">{t.direction === "copy" ? "Copied" : "Moved"}</span>;
   else if (t.status === "running")
     status = (
       <span className="u-tnum">{`${formatSize(t.done)} / ${formatSize(t.total)}`}</span>
@@ -1136,7 +1300,11 @@ function TransferRow({ transfer: t }: { transfer: Transfer }) {
         ? CircleX
         : t.direction === "upload"
           ? Upload
-          : Download;
+          : t.direction === "copy"
+            ? Copy
+            : t.direction === "move"
+              ? FolderInput
+              : Download;
   return (
     <li className={`sftp-transfer sftp-transfer-${t.status}`}>
       <span className="sftp-transfer-icon">
@@ -1209,6 +1377,7 @@ function FilePane<T extends PaneEntry>({
   onRename,
   onDelete,
   deleteLabel,
+  rowMenu,
 }: {
   title: string;
   icon: LucideIcon;
@@ -1251,6 +1420,8 @@ function FilePane<T extends PaneEntry>({
   /** Resolves false when the user cancelled, so the pane doesn't refresh. */
   onDelete: (entry: T) => Promise<boolean>;
   deleteLabel: string;
+  /** More verbs for a row's menu, listed after Rename. */
+  rowMenu?: (entry: T) => MenuItem[];
 }) {
   const [sort, setSort] = useState<SortState>({ key: "name", dir: "asc" });
   const [busy, setBusy] = useState(false);
@@ -1501,6 +1672,7 @@ function FilePane<T extends PaneEntry>({
                 icon: Pencil,
                 onClick: () => setNameDialog({ kind: "rename", entry: e }),
               },
+              ...(rowMenu?.(e) ?? []),
               {
                 key: "delete",
                 label: deleteLabel,
@@ -1689,6 +1861,9 @@ function FilePane<T extends PaneEntry>({
         <DataTable
           columns={selectable ? [selectColumn, ...columns] : columns}
           rows={sorted}
+          // A pane is often half the window: Size, Modified and Mode drop out
+          // as it narrows, so the table needn't stay 640px wide and scroll.
+          minWidth={320}
           rowKey={(e) => e.path}
           rowProps={(e) => ({
             draggable: true,

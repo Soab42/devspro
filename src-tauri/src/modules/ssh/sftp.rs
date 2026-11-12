@@ -322,6 +322,164 @@ pub fn sftp_delete(
     })
 }
 
+/* ---------------------------------------------- copy and move on the server -- */
+
+/// Why a copy or move from `from` to `to` (both on the server) can't happen,
+/// checked before anything is touched: a relative path, the root itself, the
+/// entry onto itself, or a folder into its own subtree — which would copy
+/// forever or orphan the folder.
+pub fn check_server_move(from: &str, to: &str) -> Result<(), String> {
+    let trim = |p: &str| -> String {
+        let t = p.trim_end_matches('/');
+        if t.is_empty() {
+            "/".to_string()
+        } else {
+            t.to_string()
+        }
+    };
+    let (from, to) = (trim(from), trim(to));
+    if !from.starts_with('/') || !to.starts_with('/') {
+        return Err("both paths must be absolute".to_string());
+    }
+    if from == "/" {
+        return Err("the root folder can't be copied or moved".to_string());
+    }
+    if from == to {
+        return Err(format!("{from} is already there"));
+    }
+    if to.starts_with(&format!("{from}/")) {
+        return Err(format!("{from} can't go inside itself"));
+    }
+    Ok(())
+}
+
+/// A string as one POSIX shell word: `'it'\''s'`.
+pub fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// The exit status and error output of a command run on the server, or an
+/// error when no command can be run there at all (an SFTP-only account).
+fn exec_status(sess: &SftpSession, script: &str) -> Result<(i32, String), String> {
+    let mut channel = sess.session.channel_session().map_err(err)?;
+    channel.exec(script).map_err(err)?;
+    let mut out = String::new();
+    let _ = channel.read_to_string(&mut out);
+    let mut stderr = String::new();
+    let _ = channel.stderr().read_to_string(&mut stderr);
+    let _ = channel.wait_close();
+    let status = channel.exit_status().map_err(err)?;
+    let message = if stderr.trim().is_empty() { out } else { stderr };
+    Ok((status, message.trim().to_string()))
+}
+
+/// Deeper than any real tree; past it a copy stops rather than trusting a
+/// server that keeps producing folders.
+const MAX_COPY_DEPTH: usize = 256;
+
+/// Copies a file or folder through this connection: read here, written back.
+/// For servers that won't run `cp` (an SFTP-only account). Symlinks are
+/// recreated, never followed; modes are kept.
+fn copy_tree(sftp: &Sftp, from: &Path, to: &Path, depth: usize) -> Result<(), String> {
+    if depth > MAX_COPY_DEPTH {
+        return Err(format!("{} is nested too deeply to copy from here", from.display()));
+    }
+    let shown = from.display();
+    let stat = sftp.lstat(from).map_err(|e| format!("could not stat {shown}: {}", e.message()))?;
+    let mode = stat.perm.unwrap_or(0o644) & 0o7777;
+    if stat.file_type().is_symlink() {
+        let target = sftp.readlink(from).map_err(|e| format!("could not read link {shown}: {}", e.message()))?;
+        return sftp
+            .symlink(&target, to)
+            .map_err(|e| format!("could not create link {}: {}", to.display(), e.message()));
+    }
+    if stat.is_dir() {
+        sftp.mkdir(to, (mode & 0o777) as i32)
+            .map_err(|e| format!("could not create {}: {}", to.display(), e.message()))?;
+        let children = sftp.readdir(from).map_err(|e| format!("could not list {shown}: {}", e.message()))?;
+        for (child, _) in children {
+            let Some(name) = child.file_name() else { continue };
+            if name == "." || name == ".." {
+                continue;
+            }
+            copy_tree(sftp, &child, &to.join(name), depth + 1)?;
+        }
+        return Ok(());
+    }
+    let mut src = sftp.open(from).map_err(|e| format!("could not open {shown}: {}", e.message()))?;
+    let mut dst = sftp
+        .open_mode(
+            to,
+            ssh2::OpenFlags::WRITE | ssh2::OpenFlags::CREATE | ssh2::OpenFlags::EXCLUSIVE,
+            mode as i32,
+            ssh2::OpenType::File,
+        )
+        .map_err(|e| format!("could not create {}: {}", to.display(), e.message()))?;
+    std::io::copy(&mut src, &mut dst).map_err(|e| format!("could not copy {shown}: {e}"))?;
+    Ok(())
+}
+
+/// Clears the way for a replace: whatever is at `to` goes, folder and all.
+/// Without `replace`, something already there is an error — the dialog asks
+/// first; this only guards against a race.
+fn clear_target(sess: &SftpSession, to: &str, replace: bool) -> Result<(), String> {
+    let target = Path::new(to);
+    let Ok(stat) = sess.sftp.lstat(target) else { return Ok(()) };
+    if !replace {
+        return Err(format!("{to} already exists"));
+    }
+    if stat.is_dir() {
+        remove_tree(&sess.sftp, target)
+    } else {
+        RemoteTree::unlink(&sess.sftp, target)
+    }
+}
+
+/// Copies a file or folder to another place on the same server: `cp -a` on
+/// the server when it will run commands (fast: nothing crosses the network),
+/// else through this connection. `replace` first removes what is at `to`.
+#[tauri::command(async)]
+pub fn sftp_copy(state: State<SshState>, session: String, from: String, to: String, replace: bool) -> Result<(), String> {
+    check_server_move(&from, &to)?;
+    with_session(&state, &session, |s| {
+        clear_target(s, &to, replace)?;
+        let script = format!("cp -a -- {} {}", shell_quote(&from), shell_quote(&to));
+        match exec_status(s, &script) {
+            Ok((0, _)) => Ok(()),
+            // 126/127: no usable `cp` (or no shell) — copy it ourselves.
+            Ok((126 | 127, _)) | Err(_) => copy_tree(&s.sftp, Path::new(&from), Path::new(&to), 0),
+            Ok((_, message)) => Err(if message.is_empty() { format!("could not copy {from}") } else { message }),
+        }
+    })
+}
+
+/// Moves a file or folder to another place on the same server: a rename, or
+/// where that can't cross (another disk) `mv` on the server, else a copy
+/// followed by removing the original. `replace` first removes what is at `to`.
+#[tauri::command(async)]
+pub fn sftp_move(state: State<SshState>, session: String, from: String, to: String, replace: bool) -> Result<(), String> {
+    check_server_move(&from, &to)?;
+    with_session(&state, &session, |s| {
+        clear_target(s, &to, replace)?;
+        let rename_error = match s.sftp.rename(Path::new(&from), Path::new(&to), None) {
+            Ok(()) => return Ok(()),
+            Err(e) => e.message().to_string(),
+        };
+        let script = format!("mv -- {} {}", shell_quote(&from), shell_quote(&to));
+        match exec_status(s, &script) {
+            Ok((0, _)) => Ok(()),
+            Ok((126 | 127, _)) | Err(_) => {
+                copy_tree(&s.sftp, Path::new(&from), Path::new(&to), 0)?;
+                let source = Path::new(&from);
+                let is_dir = s.sftp.lstat(source).map(|st| st.is_dir()).unwrap_or(false);
+                let removed = if is_dir { remove_tree(&s.sftp, source) } else { RemoteTree::unlink(&s.sftp, source) };
+                removed.map_err(|e| format!("copied to {to}, but the original couldn't be removed: {e}"))
+            }
+            Ok((_, message)) => Err(if message.is_empty() { format!("could not move {from}: {rename_error}") } else { message }),
+        }
+    })
+}
+
 /// Same ceiling as the local file manager's editor. Generous, because logs
 /// and reports are what people open beside a shell; the webview copes with
 /// tens of megabytes of text, so the limit guards memory, not comfort.
@@ -792,6 +950,27 @@ pub fn upload_target(remote_dir: &str, local: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn server_moves_refuse_what_would_break() {
+        assert!(check_server_move("/srv/a", "/var/www/a").is_ok());
+        assert!(check_server_move("/srv/a/", "/srv/b").is_ok());
+        assert!(check_server_move("/srv/a", "/srv/a").is_err());
+        assert!(check_server_move("/srv/a", "/srv/a/").is_err());
+        assert!(check_server_move("/srv/a", "/srv/a/b/a").is_err());
+        assert!(check_server_move("/", "/x").is_err());
+        assert!(check_server_move("srv/a", "/x").is_err());
+        assert!(check_server_move("/srv/a", "x").is_err());
+        // A sibling that merely shares a prefix is fine.
+        assert!(check_server_move("/srv/a", "/srv/ab/a").is_ok());
+    }
+
+    #[test]
+    fn shell_quote_makes_one_word() {
+        assert_eq!(shell_quote("/srv/my site"), "'/srv/my site'");
+        assert_eq!(shell_quote("it's"), r"'it'\''s'");
+        assert_eq!(shell_quote("$(rm -rf /)"), "'$(rm -rf /)'");
+    }
     use super::*;
 
     /// In-memory folder tree: path -> is_dir, with the real server's rule that

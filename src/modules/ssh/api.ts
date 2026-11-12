@@ -216,6 +216,16 @@ export const sftpMkdir = (session: string, path: string) =>
 export const sftpRename = (session: string, from: string, to: string) =>
   invoke<void>("sftp_rename", { session, from, to });
 
+/**
+ * Copies or moves a file or folder to another place on the same server.
+ * `replace` first removes whatever is at `to`; without it, something there
+ * already is an error.
+ */
+export const sftpCopy = (session: string, from: string, to: string, replace = false) =>
+  invoke<void>("sftp_copy", { session, from, to, replace });
+export const sftpMove = (session: string, from: string, to: string, replace = false) =>
+  invoke<void>("sftp_move", { session, from, to, replace });
+
 /** A folder goes only if empty, unless `recursive` — then with everything in it. */
 export const sftpDelete = (session: string, path: string, recursive = false) =>
   invoke<void>("sftp_delete", { session, path, recursive });

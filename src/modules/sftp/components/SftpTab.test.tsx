@@ -35,8 +35,10 @@ const file = (dir: string, name: string, is_dir = false): SftpEntry => ({
 
 const REMOTE: Record<string, SftpEntry[]> = {
   "/srv": [file("/srv", "app", true), file("/srv", "a.txt"), file("/srv", "b.txt"), file("/srv", "c.txt")],
-  "/srv/app": [file("/srv/app", "inner.txt")],
+  "/srv/app": [file("/srv/app", "inner.txt"), file("/srv/app", "a.txt")],
 };
+
+const LOCAL: SftpEntry[] = [file("/home/me", "notes.md"), file("/home/me", "site", true)];
 
 /** The settings table, and every command the tab sends, by name. */
 let stored: Record<string, string>;
@@ -54,7 +56,7 @@ function route(cmd: string, args: Record<string, string>) {
     case "fm_places":
       return { home: "/home/me", places: [] };
     case "fm_list":
-      return [];
+      return LOCAL.map((e) => ({ ...e, is_hidden: false, is_symlink: false, owner: "", group: "" }));
     case "sftp_delete":
       if (args.path === "/srv/c.txt") throw "permission denied";
       return undefined;
@@ -77,6 +79,7 @@ function renderTab() {
 }
 
 const remoteTable = () => screen.getByRole("table", { name: "Files in /srv on web" });
+const localTable = () => screen.getByRole("table", { name: "Local files in /home/me" });
 const rowOf = (name: string) => within(remoteTable()).getByText(name).closest("tr") as HTMLElement;
 
 const calls = (command: string) =>
@@ -279,5 +282,128 @@ describe("with nothing connected", () => {
     render(<SftpTab sessions={[]} activeId={null} hosts={[]} layout="side" onAddHost={onAddHost} />);
     fireEvent.click(screen.getByRole("button", { name: "Add a host" }));
     expect(onAddHost).toHaveBeenCalled();
+  });
+});
+
+describe("copy and move on the server", () => {
+  it("copies a row to a folder picked in the dialog", async () => {
+    renderTab();
+    await screen.findByText("b.txt");
+
+    fireEvent.click(within(rowOf("b.txt")).getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy to…" }));
+    const dialog = await screen.findByRole("dialog", { name: 'Copy "b.txt"' });
+    // Opens in the current folder; app is a folder there to open.
+    fireEvent.click(await within(dialog).findByRole("listitem"));
+    await within(dialog).findByText("No folders in here.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Copy here" }));
+
+    await waitFor(() => expect(calls("sftp_copy")).toEqual([{ session: "s1", from: "/srv/b.txt", to: "/srv/app/b.txt", replace: false }]));
+    await screen.findByText("Copied 1 item to /srv/app.");
+  });
+
+  it("asks about a name already there, and keeps both under a new name", async () => {
+    renderTab();
+    await screen.findByText("a.txt");
+
+    fireEvent.click(within(rowOf("a.txt")).getByRole("checkbox", { name: "Select a.txt" }));
+    fireEvent.click(within(rowOf("b.txt")).getByRole("checkbox", { name: "Select b.txt" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy to…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Copy 2 items" });
+    const path = within(dialog).getByLabelText("Destination folder");
+    fireEvent.change(path, { target: { value: "/srv/app" } });
+    fireEvent.keyDown(path, { key: "Enter" });
+    await within(dialog).findByText("No folders in here.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Copy here" }));
+
+    await within(dialog).findByText(/with the same name already exists/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep both" }));
+    await waitFor(() => expect(calls("sftp_copy")).toHaveLength(2));
+    expect(calls("sftp_copy").map((a) => [a.from, a.to, a.replace])).toEqual([
+      ["/srv/a.txt", "/srv/app/a (1).txt", false],
+      ["/srv/b.txt", "/srv/app/b.txt", false],
+    ]);
+    // It ran, so the selection is done with.
+    expect(screen.queryByText(/selected$/)).toBeNull();
+  });
+
+  it("keeps the selection when the dialog is cancelled", async () => {
+    renderTab();
+    await screen.findByText("a.txt");
+
+    fireEvent.click(within(rowOf("a.txt")).getByRole("checkbox", { name: "Select a.txt" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move to…" }));
+    const dialog = await screen.findByRole("dialog", { name: 'Move "a.txt"' });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText("1 item selected")).toBeDefined();
+    expect(calls("sftp_move")).toEqual([]);
+  });
+
+  it("won't move a folder into itself, and moves the rest", async () => {
+    renderTab();
+    await screen.findByText("a.txt");
+
+    fireEvent.click(within(rowOf("app")).getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move to…" }));
+    const dialog = await screen.findByRole("dialog", { name: 'Move "app"' });
+    // Already in /srv: a move there would do nothing.
+    await within(dialog).findByText("app is already in this folder.");
+    expect((within(dialog).getByRole("button", { name: "Move here" }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(within(dialog).getByRole("listitem"));
+    await within(dialog).findByText("app can't go inside itself.");
+    expect((within(dialog).getByRole("button", { name: "Move here" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(calls("sftp_move")).toEqual([]);
+  });
+
+  it("replaces a clash when asked, passing replace to the server", async () => {
+    renderTab();
+    await screen.findByText("a.txt");
+
+    fireEvent.click(within(rowOf("a.txt")).getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move to…" }));
+    const dialog = await screen.findByRole("dialog", { name: 'Move "a.txt"' });
+    fireEvent.click(await within(dialog).findByRole("listitem"));
+    await within(dialog).findByText("No folders in here.");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Move here" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Replace" }));
+
+    await waitFor(() => expect(calls("sftp_move")).toEqual([{ session: "s1", from: "/srv/a.txt", to: "/srv/app/a.txt", replace: true }]));
+    await screen.findByText("Moved 1 item to /srv/app.");
+  });
+});
+
+describe("the local pane", () => {
+  it("selects rows and uploads them to the server folder on screen", async () => {
+    renderTab();
+    await screen.findByText("notes.md");
+
+    fireEvent.click(within(localTable()).getByRole("checkbox", { name: "Select all" }));
+    expect(screen.getByText("2 items selected")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Copy to server" }));
+
+    await waitFor(() => expect(calls("sftp_upload")).toHaveLength(2));
+    expect(calls("sftp_upload").map((a) => [a.local, a.remote])).toEqual([
+      ["/home/me/site", "/srv/site"],
+      ["/home/me/notes.md", "/srv/notes.md"],
+    ]);
+  });
+
+  it("moves to the server by trashing only what arrived", async () => {
+    invoke.mockImplementation(async (cmd: string, args: Record<string, string>) => {
+      if (cmd === "sftp_upload" && args.local === "/home/me/site") throw "quota exceeded";
+      return route(cmd, args);
+    });
+    renderTab();
+    await screen.findByText("notes.md");
+
+    fireEvent.click(within(localTable()).getByRole("checkbox", { name: "Select all" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move to server" }));
+    const confirm = await screen.findByRole("dialog", { name: "Move 2 items to web?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Move" }));
+
+    await screen.findByText("quota exceeded");
+    await waitFor(() => expect(calls("fm_trash")).toEqual([{ path: "/home/me/notes.md" }]));
   });
 });

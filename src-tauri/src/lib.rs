@@ -405,6 +405,8 @@ pub fn run() {
             ssh::sftp::sftp_list,
             ssh::sftp::sftp_mkdir,
             ssh::sftp::sftp_rename,
+            ssh::sftp::sftp_copy,
+            ssh::sftp::sftp_move,
             ssh::sftp::sftp_delete,
             ssh::sftp::sftp_download,
             ssh::sftp::sftp_download_zip,
