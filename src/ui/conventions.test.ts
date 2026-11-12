@@ -119,6 +119,7 @@ describe("styling discipline", () => {
     "ui/Feedback.tsx", // skeleton dimensions vary per instance
     "ui/Mono.tsx", // truncation width supplied by the caller
     "ui/Menu.tsx", // portal position, measured at runtime
+    "ui/Tooltip.tsx", // portal position, measured at runtime
     "modules/browser/components/TabStrip.tsx", // tab context menu at the pointer, measured at runtime
     "ui/Select.tsx", // portal position, measured at runtime
     "ui/DataTable.tsx", // per-column width from the column config
@@ -144,6 +145,28 @@ describe("styling discipline", () => {
         SOURCES,
         (s, path) => code(s).includes("style={{") && !DYNAMIC_STYLE_OK.has(path),
       ),
+    ).toEqual([]);
+  });
+
+  /**
+   * Tooltips come from `Tooltip` (or Button's own `tooltip`): styled, quick,
+   * shown on keyboard focus too. A native `title` on a button showed late, in
+   * the OS's style, never on focus — and alongside ours, twice.
+   */
+  it("no raw button carries a native title", () => {
+    const openTags = (s: string) => code(s).match(/<button\b(?:[^>{]|\{[^}]*\})*>/g) ?? [];
+    expect(offenders(SOURCES, (s) => openTags(s).some((tag) => /\stitle=/.test(tag)))).toEqual([]);
+  });
+
+  /**
+   * A Button with no children shows only an icon: without a name it is a
+   * mystery to screen readers and gets no tooltip. IconButton requires its
+   * label by type; a bare Button needs `aria-label` or `tooltip`.
+   */
+  it("every icon-only Button has a name", () => {
+    const selfClosing = (s: string) => code(s).match(/<Button\b(?:[^<>{]|\{(?:[^{}]|\{[^{}]*\})*\})*\/>/g) ?? [];
+    expect(
+      offenders(SOURCES, (s) => selfClosing(s).some((tag) => !/\saria-label=|\stooltip=|\schildren=/.test(tag))),
     ).toEqual([]);
   });
 

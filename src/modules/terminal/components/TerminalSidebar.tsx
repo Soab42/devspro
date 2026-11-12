@@ -1,3 +1,4 @@
+import { Tooltip } from "../../../ui";
 import { DragEvent, MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Callout, EmptyState, FormRow, IconButton, MenuItem, Spinner, Stack } from "../../../ui";
 import {
@@ -771,9 +772,11 @@ export default function TerminalSidebar({
               />
             </form>
           ) : (
-            <button type="button" className="term-browser-path" title={`${path ?? ""} (click to type a path)`} onClick={() => setEditingPath(path ?? "/")}>
-              {path ?? "…"}
-            </button>
+            <Tooltip content={`${path ?? ""} (click to type a path)`}>
+              <button type="button" className="term-browser-path" onClick={() => setEditingPath(path ?? "/")}>
+                {path ?? "…"}
+              </button>
+            </Tooltip>
           )}
 
           {/* Not before the shell's first prompt: until then the session is

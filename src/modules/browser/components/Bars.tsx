@@ -1,3 +1,4 @@
+import { Tooltip } from "../../../ui";
 import { KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Button, Icon, IconButton } from "../../../ui";
 import { Bookmark as BookmarkIcon, ChevronDown, ChevronUp, Download, KeyRound, X } from "../../../ui/icons";
@@ -17,22 +18,22 @@ export function BookmarksBar({ bookmarks, onOpen }: BookmarksBarProps) {
   return (
     <div className="browser-bookmarks" aria-label="Bookmarks">
       {bookmarks.map((b) => (
-        <button
-          key={b.id}
-          type="button"
-          className="browser-bookmark"
-          title={b.url}
-          onClick={(e) => onOpen(b.url, e.ctrlKey || e.metaKey)}
-          onMouseUp={(e) => {
-            if (e.button === 1) {
-              e.preventDefault();
-              onOpen(b.url, true);
-            }
-          }}
-        >
-          <Icon icon={BookmarkIcon} size="xs" />
-          <span className="browser-bookmark-label">{b.title || hostOf(b.url)}</span>
-        </button>
+        <Tooltip key={b.id} content={b.url}>
+          <button
+            type="button"
+            className="browser-bookmark"
+            onClick={(e) => onOpen(b.url, e.ctrlKey || e.metaKey)}
+            onMouseUp={(e) => {
+              if (e.button === 1) {
+                e.preventDefault();
+                onOpen(b.url, true);
+              }
+            }}
+          >
+            <Icon icon={BookmarkIcon} size="xs" />
+            <span className="browser-bookmark-label">{b.title || hostOf(b.url)}</span>
+          </button>
+        </Tooltip>
       ))}
     </div>
   );

@@ -1,0 +1,49 @@
+/* A dark chip in light mode and a light one in dark mode: the inverse of the
+   page, so it reads as floating over it rather than part of it. */
+.tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: var(--z-tooltip);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: min(20rem, calc(100vw - 16px));
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-text);
+  color: var(--color-text-inverse);
+  box-shadow: var(--shadow-md);
+  font-size: var(--text-xs);
+  line-height: var(--lh-xs);
+  font-weight: var(--fw-medium);
+  pointer-events: none;
+  /* Measured before it is shown, so it never flashes at the corner. */
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.08s ease-out;
+}
+
+.tooltip-shown {
+  visibility: visible;
+  opacity: 1;
+}
+
+.tooltip-text {
+  overflow-wrap: anywhere;
+}
+
+.tooltip-kbd {
+  flex-shrink: 0;
+  padding: 0 var(--space-1);
+  border-radius: 3px;
+  background-color: color-mix(in srgb, var(--color-text-inverse) 18%, transparent);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tooltip {
+    transition: none;
+  }
+}

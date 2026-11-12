@@ -1,3 +1,4 @@
+import { Tooltip } from "./Tooltip";
 import {
   PointerEvent as ReactPointerEvent,
   ReactNode,
@@ -150,13 +151,15 @@ function SplitSlots({ split, onSizes }: { split: PaneSplit; onSizes: PaneLayoutP
         <div key={child.kind === "leaf" ? child.id : child.id} className="pane-split-cell" style={{ flexGrow: split.sizes[i] }}>
           <SlotTree node={child} onSizes={onSizes} />
           {i < split.children.length - 1 && (
-            <div
-              className="pane-divider"
-              role="separator"
-              aria-orientation={horizontal ? "vertical" : "horizontal"}
-              onPointerDown={(e) => startDrag(e, i)}
-              onDoubleClick={() => onSizes(split.id, split.sizes.map(() => 1 / split.sizes.length))}
-            />
+            <Tooltip content="Drag to resize · double-click to share equally" atPointer>
+              <div
+                className="pane-divider"
+                role="separator"
+                aria-orientation={horizontal ? "vertical" : "horizontal"}
+                onPointerDown={(e) => startDrag(e, i)}
+                onDoubleClick={() => onSizes(split.id, split.sizes.map(() => 1 / split.sizes.length))}
+              />
+            </Tooltip>
           )}
         </div>
       ))}

@@ -1,3 +1,4 @@
+import { Tooltip } from "../../../ui";
 import { Icon } from "../../../ui/Icon";
 import { File, X } from "../../../ui/icons";
 import { baseName } from "../../ssh/utils";
@@ -30,36 +31,36 @@ export default function EditorGroup({
           const active = key === win.active;
           const dirty = win.dirty[key] ?? false;
           return (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              className={`term-editor-tab${active ? " term-editor-tab-active" : ""}${dirty ? " term-editor-tab-dirty" : ""}`}
-              title={file.hostName ? `${file.hostName}: ${file.path}` : file.path}
-              onClick={() => onActivate(key)}
-              onAuxClick={(e) => {
-                if (e.button === 1) onClose(key);
-              }}
-            >
-              <Icon icon={File} size="xs" />
-              <span className="term-editor-tab-name">
-                {dirty ? "● " : ""}
-                {baseName(file.path)}
-              </span>
-              <span
-                role="button"
-                tabIndex={-1}
-                aria-label={`Close ${baseName(file.path)}`}
-                className="term-window-close"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onClose(key);
+            <Tooltip key={key} content={file.hostName ? `${file.hostName}: ${file.path}` : file.path}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`term-editor-tab${active ? " term-editor-tab-active" : ""}${dirty ? " term-editor-tab-dirty" : ""}`}
+                onClick={() => onActivate(key)}
+                onAuxClick={(e) => {
+                  if (e.button === 1) onClose(key);
                 }}
               >
-                <Icon icon={X} size="xs" />
-              </span>
-            </button>
+                <Icon icon={File} size="xs" />
+                <span className="term-editor-tab-name">
+                  {dirty ? "● " : ""}
+                  {baseName(file.path)}
+                </span>
+                <span
+                  role="button"
+                  tabIndex={-1}
+                  aria-label={`Close ${baseName(file.path)}`}
+                  className="term-window-close"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onClose(key);
+                  }}
+                >
+                  <Icon icon={X} size="xs" />
+                </span>
+              </button>
+            </Tooltip>
           );
         })}
       </div>

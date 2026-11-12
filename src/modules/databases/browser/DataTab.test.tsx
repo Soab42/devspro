@@ -134,6 +134,16 @@ async function editCell(text: string, value: string) {
   fireEvent.keyDown(input, { key: "Enter" });
 }
 
+/** The link or relation chips naming `table`, by what they show. */
+const chips = (selector: string, table: string) =>
+  Array.from(document.querySelectorAll<HTMLElement>(selector)).filter((c) => c.textContent?.startsWith(table));
+const findChips = (selector: string, table: string) =>
+  waitFor(() => {
+    const found = chips(selector, table);
+    if (found.length === 0) throw new Error(`no ${selector} for ${table}`);
+    return found;
+  });
+
 describe("DataTab", () => {
   beforeEach(() => {
     fetchTableRows.mockReset().mockResolvedValue(RESULT);
@@ -323,7 +333,7 @@ describe("DataTab", () => {
       fetchTableRows.mockResolvedValue(LINKED);
       await renderTab({ structure: LINKED_STRUCTURE }, "7");
 
-      fireEvent.click((await screen.findAllByTitle(/View in users/))[0]);
+      fireEvent.click((await findChips(".db-link-chip", "users"))[0]);
       expect(navigate).toHaveBeenCalledWith({
         table: "users",
         filters: [{ column: "id", op: "eq", value: "7" }],
@@ -334,7 +344,7 @@ describe("DataTab", () => {
       fetchTableRows.mockResolvedValue(LINKED);
       await renderTab({ structure: LINKED_STRUCTURE }, "7");
 
-      fireEvent.click((await screen.findAllByTitle("View related tasks"))[0]);
+      fireEvent.click((await findChips(".db-relation-chip", "tasks"))[0]);
       expect(navigate).toHaveBeenCalledWith({
         table: "tasks",
         filters: [{ column: "project_id", op: "eq", value: "1" }],
@@ -344,7 +354,7 @@ describe("DataTab", () => {
     it("shows how many rows point back", async () => {
       fetchTableRows.mockResolvedValue(LINKED);
       await renderTab({ structure: LINKED_STRUCTURE }, "7");
-      const counts = (await screen.findAllByTitle("View related tasks")).map(
+      const counts = (await findChips(".db-relation-chip", "tasks")).map(
         (chip) => chip.textContent,
       );
       expect(counts[0]).toContain("3");
@@ -466,7 +476,7 @@ describe("DataTab", () => {
     it("hides one from the grid", async () => {
       fetchTableRows.mockResolvedValue(LINKED);
       await renderTab({ structure: LINKED_STRUCTURE }, "7");
-      expect(screen.getAllByTitle("View related tasks").length).toBeGreaterThan(0);
+      expect(chips(".db-relation-chip", "tasks").length).toBeGreaterThan(0);
 
       const manager = await openManager();
       fireEvent.click(within(manager).getByLabelText("tasks"));
@@ -512,7 +522,7 @@ describe("DataTab", () => {
       // Hiding the first — the table's own column — leaves the relation up.
       fireEvent.click(within(manager).getAllByLabelText("tasks")[0]);
       await waitFor(() => expect(screen.queryByText("a note")).toBeNull());
-      expect(screen.getByTitle("View related tasks")).toBeTruthy();
+      expect(chips(".db-relation-chip", "tasks")).toHaveLength(1);
     });
 
     it("moves one in among the table's own columns", async () => {

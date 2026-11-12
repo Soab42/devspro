@@ -1,3 +1,4 @@
+import { Tooltip } from "./Tooltip";
 import { useRef } from "react";
 import type { LucideIcon } from "./icons";
 import { Icon } from "./Icon";
@@ -63,28 +64,28 @@ export function SegmentedControl<V extends string>({
       {options.map((option, index) => {
         const active = option.value === value;
         return (
-          <button
-            key={option.value}
-            type="button"
-            role="radio"
-            aria-checked={active}
-            aria-label={iconOnly ? option.label : undefined}
-            title={iconOnly ? option.label : undefined}
-            /* Roving tabindex: the group is one tab stop, arrows move within. */
-            tabIndex={active ? 0 : -1}
-            ref={(el) => {
-              refs.current[index] = el;
-            }}
-            className={`segment${active ? " segment-active" : ""}`}
-            onClick={() => onChange(option.value)}
-            onKeyDown={(e) => onKeyDown(e, index)}
-          >
-            {option.icon && <Icon icon={option.icon} size="sm" />}
-            {!iconOnly && <span>{option.label}</span>}
-            {!iconOnly && option.count !== undefined && (
-              <span className="segment-count">{option.count}</span>
-            )}
-          </button>
+          <Tooltip key={option.value} content={iconOnly ? option.label : undefined}>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={active}
+              aria-label={iconOnly ? option.label : undefined}
+              /* Roving tabindex: the group is one tab stop, arrows move within. */
+              tabIndex={active ? 0 : -1}
+              ref={(el) => {
+                refs.current[index] = el;
+              }}
+              className={`segment${active ? " segment-active" : ""}`}
+              onClick={() => onChange(option.value)}
+              onKeyDown={(e) => onKeyDown(e, index)}
+            >
+              {option.icon && <Icon icon={option.icon} size="sm" />}
+              {!iconOnly && <span>{option.label}</span>}
+              {!iconOnly && option.count !== undefined && (
+                <span className="segment-count">{option.count}</span>
+              )}
+            </button>
+          </Tooltip>
         );
       })}
     </div>

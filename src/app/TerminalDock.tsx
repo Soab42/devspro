@@ -1,3 +1,4 @@
+import { Tooltip } from "../ui";
 import { PointerEvent as ReactPointerEvent, Suspense, lazy, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Button, IconButton, Menu, Spinner } from "../ui";
@@ -250,19 +251,20 @@ export function TerminalDock({ open, width, onWidthChange, onClose, overlay = fa
                 key={t.id}
                 className={`terminal-dock-tab${selected ? " terminal-dock-tab-active" : ""}${t.exited ? " terminal-dock-tab-exited" : ""}`}
               >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  className="terminal-dock-tab-name"
-                  title={[label, t.cwd, t.exited ? "exited" : null].filter(Boolean).join(" · ")}
-                  onClick={() => setActiveId(t.id)}
-                  onAuxClick={(e) => {
-                    if (e.button === 1) closeTab(t.id);
-                  }}
-                >
-                  {label}
-                </button>
+                <Tooltip content={[label, t.cwd, t.exited ? "exited" : null].filter(Boolean).join(" · ")}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    className="terminal-dock-tab-name"
+                    onClick={() => setActiveId(t.id)}
+                    onAuxClick={(e) => {
+                      if (e.button === 1) closeTab(t.id);
+                    }}
+                  >
+                    {label}
+                  </button>
+                </Tooltip>
                 <IconButton icon={X} label={`Close ${label}`} size="sm" variant="ghost" onClick={() => closeTab(t.id)} />
               </div>
             );
@@ -274,7 +276,7 @@ export function TerminalDock({ open, width, onWidthChange, onClose, overlay = fa
         </div>
         <div className="terminal-dock-actions">
           <IconButton icon={RotateCw} label="Restart shell" size="sm" disabled={!active} onClick={restart} />
-          <IconButton icon={OctagonX} label="End all sessions" size="sm" onClick={endAll} />
+          <IconButton icon={OctagonX} label="End all sessions" tooltip="End every shell in the side terminal and hide it" size="sm" onClick={endAll} />
           <IconButton icon={PanelRightClose} label="Hide terminal" size="sm" onClick={onClose} />
         </div>
       </div>

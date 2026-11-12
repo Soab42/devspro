@@ -1,3 +1,4 @@
+import { Tooltip } from "../../../ui";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useConfirm } from "../../../app/ConfirmContext";
 import {
@@ -260,19 +261,21 @@ interface TreeButtonProps {
 function TreeButton({ active, depth, offset, width, icon, name, kind, meta, error, onSelect }: TreeButtonProps) {
   const cls = ["llmt-row", active && "llmt-row-active", error && "llmt-row-error"].filter(Boolean).join(" ");
   return (
-    <button type="button" role="treeitem" aria-selected={active} className={cls} onClick={onSelect} title={name}>
-      <span className="llmt-row-label" style={{ paddingInlineStart: `calc(${depth} * var(--space-4))` }}>
-        <Icon icon={icon} size="xs" className={`llmt-kind-${kindTone(kind)}`} />
-        <span className="llmt-row-name">{name}</span>
-      </span>
-      <span className="llmt-row-meta u-tnum">{meta}</span>
-      <span className="llmt-bar-track" aria-hidden="true">
-        <span
-          className={`llmt-bar llmt-bar-${error ? "danger" : kindTone(kind)}`}
-          style={{ left: `${(offset * 100).toFixed(3)}%`, width: `${(width * 100).toFixed(3)}%` }}
-        />
-      </span>
-    </button>
+    <Tooltip content={name}>
+      <button type="button" role="treeitem" aria-selected={active} className={cls} onClick={onSelect}>
+        <span className="llmt-row-label" style={{ paddingInlineStart: `calc(${depth} * var(--space-4))` }}>
+          <Icon icon={icon} size="xs" className={`llmt-kind-${kindTone(kind)}`} />
+          <span className="llmt-row-name">{name}</span>
+        </span>
+        <span className="llmt-row-meta u-tnum">{meta}</span>
+        <span className="llmt-bar-track" aria-hidden="true">
+          <span
+            className={`llmt-bar llmt-bar-${error ? "danger" : kindTone(kind)}`}
+            style={{ left: `${(offset * 100).toFixed(3)}%`, width: `${(width * 100).toFixed(3)}%` }}
+          />
+        </span>
+      </button>
+    </Tooltip>
   );
 }
 

@@ -211,12 +211,14 @@ export default function ProcessesPage() {
             <IconButton
               icon={Square}
               label="Stop"
+              tooltip="Stop: ask the process to quit"
               loading={busyPid === p.pid}
               onClick={() => handleKill(p, false)}
             />
             <IconButton
               icon={OctagonX}
               label="Force kill"
+              tooltip="Force kill: end it at once. Unsaved work in it is lost."
               variant="danger"
               disabled={busyPid === p.pid}
               onClick={() => handleKill(p, true)}

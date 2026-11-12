@@ -95,7 +95,7 @@ describe("TraceView", () => {
     render(<TraceView id="t1" onBack={() => {}} />);
     expect(await screen.findAllByText("answer-question")).not.toHaveLength(0);
     const tree = screen.getByRole("tree", { name: "Observations" });
-    const items = Array.from(tree.querySelectorAll('[role="treeitem"]')).map((el) => el.getAttribute("title"));
+    const items = Array.from(tree.querySelectorAll('[role="treeitem"]')).map((el) => el.querySelector(".llmt-row-name")?.textContent);
     expect(items).toEqual(["answer-question", "answer-question", "ChatOpenAI", "lookup_order"]);
     expect(screen.getByText("helpful: 1")).toBeTruthy();
     expect(screen.getByText(/Where is my order\?/)).toBeTruthy();
@@ -103,12 +103,12 @@ describe("TraceView", () => {
 
   it("opens a generation as a chat, and says why a failed step failed", async () => {
     render(<TraceView id="t1" onBack={() => {}} />);
-    fireEvent.click(await screen.findByTitle("ChatOpenAI"));
+    fireEvent.click(await screen.findByText("ChatOpenAI", { selector: ".llmt-row-name" }));
     expect(screen.getByText("You are a support agent.")).toBeTruthy();
     expect(screen.getByText("system")).toBeTruthy();
     expect(screen.getByText("gpt-4o-mini")).toBeTruthy();
 
-    fireEvent.click(screen.getByTitle("lookup_order"));
+    fireEvent.click(screen.getByText("lookup_order", { selector: ".llmt-row-name" }));
     expect(screen.getByText("Failed")).toBeTruthy();
     expect(screen.getByText("timeout")).toBeTruthy();
   });

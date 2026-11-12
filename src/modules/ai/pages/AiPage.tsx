@@ -1,3 +1,4 @@
+import { Tooltip } from "../../../ui";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -210,33 +211,33 @@ export default function AiPage() {
           {sessions.map((s) => {
             const active = activeSessionId === s.id;
             return (
-              <button
-                key={s.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                className={`term-editor-tab${active ? " term-editor-tab-active" : ""}${s.exited ? " term-pane-exited" : ""}`}
-                title={s.exited ? `${s.title} (exited)` : s.title}
-                onClick={() => setView({ session: s.id })}
-                onAuxClick={(e) => {
-                  if (e.button === 1) closeSession(s.id);
-                }}
-              >
-                <Icon icon={s.kind === "install" ? Download : Sparkles} size="xs" />
-                <span className="term-editor-tab-name term-pane-title">{s.title}</span>
-                <span
-                  role="button"
-                  tabIndex={-1}
-                  aria-label={`Close ${s.title}`}
-                  className="term-window-close"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeSession(s.id);
+              <Tooltip key={s.id} content={s.exited ? `${s.title} (exited)` : s.title}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  className={`term-editor-tab${active ? " term-editor-tab-active" : ""}${s.exited ? " term-pane-exited" : ""}`}
+                  onClick={() => setView({ session: s.id })}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) closeSession(s.id);
                   }}
                 >
-                  <Icon icon={X} size="xs" />
-                </span>
-              </button>
+                  <Icon icon={s.kind === "install" ? Download : Sparkles} size="xs" />
+                  <span className="term-editor-tab-name term-pane-title">{s.title}</span>
+                  <span
+                    role="button"
+                    tabIndex={-1}
+                    aria-label={`Close ${s.title}`}
+                    className="term-window-close"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeSession(s.id);
+                    }}
+                  >
+                    <Icon icon={X} size="xs" />
+                  </span>
+                </button>
+              </Tooltip>
             );
           })}
           <span className="term-editor-tab-launcher">
@@ -372,7 +373,7 @@ function AgentCard({
         <Stack direction="row" gap={1}>
           {agent.homepage && <IconButton icon={ExternalLink} label="Open the project page" size="sm" onClick={() => void openUrl(agent.homepage!)} />}
           {agent.custom && <IconButton icon={Pencil} label="Edit" size="sm" onClick={onEdit} />}
-          {agent.custom && <IconButton icon={Trash2} label="Remove" size="sm" onClick={onRemove} />}
+          {agent.custom && <IconButton icon={Trash2} label="Remove" tooltip="Remove from the list. Nothing is uninstalled." size="sm" onClick={onRemove} />}
         </Stack>
       }
       footer={

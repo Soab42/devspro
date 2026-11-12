@@ -1,3 +1,4 @@
+import { Tooltip } from "../../../ui";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import { useConfirm } from "../../../app/ConfirmContext";
@@ -408,18 +409,19 @@ export default function DataTab({
           return (
             <span className="db-fk-cell">
               {cell}
-              <button
-                type="button"
-                className="db-link-chip"
-                title={`View in ${link.table} (${value})`}
-                onClick={() => {
-                  const f = linkFilter(link, value);
-                  if (f) navigateTo({ table: link.table, filters: f });
-                }}
-              >
-                <Icon icon={Link2} size="xs" />
-                {link.table}
-              </button>
+              <Tooltip content={`View in ${link.table} (${value})`}>
+                <button
+                  type="button"
+                  className="db-link-chip"
+                  onClick={() => {
+                    const f = linkFilter(link, value);
+                    if (f) navigateTo({ table: link.table, filters: f });
+                  }}
+                >
+                  <Icon icon={Link2} size="xs" />
+                  {link.table}
+                </button>
+              </Tooltip>
             </span>
           );
         },
@@ -448,17 +450,18 @@ export default function DataTab({
           const count = row.original?.[countColumn] ?? "0";
           const to = relationFilter(relation, row.original ?? {});
           return (
-            <button
-              type="button"
-              className="db-relation-chip"
-              title={`View related ${label}`}
-              disabled={!to}
-              onClick={() => to && navigateTo({ table: label, filters: to })}
-            >
-              <Icon icon={Folder} size="xs" />
-              {label}
-              <span className="db-relation-count">{count}</span>
-            </button>
+            <Tooltip content={`View related ${label}`}>
+              <button
+                type="button"
+                className="db-relation-chip"
+                disabled={!to}
+                onClick={() => to && navigateTo({ table: label, filters: to })}
+              >
+                <Icon icon={Folder} size="xs" />
+                {label}
+                <span className="db-relation-count">{count}</span>
+              </button>
+            </Tooltip>
           );
         },
       };

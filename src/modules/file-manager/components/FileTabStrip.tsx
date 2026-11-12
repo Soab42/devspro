@@ -1,3 +1,4 @@
+import { Tooltip } from "../../../ui";
 import { DragEvent, useState } from "react";
 import { Icon } from "../../../ui";
 import { Folder, X } from "../../../ui/icons";
@@ -58,62 +59,63 @@ export default function FileTabStrip({
 
   return (
     <div className="fm-tabs" role="tablist" aria-label="Open files">
-      <button
-        type="button"
-        role="tab"
-        aria-selected={active === null}
-        className={active === null ? "fm-tab fm-tab-folder fm-tab-active" : "fm-tab fm-tab-folder"}
-        title={folderLabel}
-        onClick={() => onActivate(null)}
-      >
-        <Icon icon={Folder} size="xs" className="fm-col-icon-dir" />
-        <span className="fm-tab-name">{folderLabel}</span>
-      </button>
+      <Tooltip content={folderLabel}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={active === null}
+          className={active === null ? "fm-tab fm-tab-folder fm-tab-active" : "fm-tab fm-tab-folder"}
+          onClick={() => onActivate(null)}
+        >
+          <Icon icon={Folder} size="xs" className="fm-col-icon-dir" />
+          <span className="fm-tab-name">{folderLabel}</span>
+        </button>
+      </Tooltip>
       {files.map((f) => {
         const isActive = f.path === active;
         const isDirty = dirty.includes(f.path);
         const where = (counts.get(f.name) ?? 0) > 1 ? baseName(parentPath(f.path)) : null;
         const cls = ["fm-tab", isActive && "fm-tab-active", isDirty && "fm-tab-dirty", dropBefore === f.path && "fm-tab-drop"].filter(Boolean).join(" ");
         return (
-          <button
-            key={f.path}
-            type="button"
-            role="tab"
-            aria-selected={isActive}
-            className={cls}
-            title={describe(f.path)}
-            draggable
-            onClick={() => onActivate(f.path)}
-            onAuxClick={(e) => {
-              if (e.button === 1) onClose(f.path);
-            }}
-            onDragStart={(e) => {
-              e.dataTransfer.effectAllowed = "move";
-              e.dataTransfer.setData("text/plain", f.path);
-              setDragging(f.path);
-            }}
-            onDragEnd={() => {
-              setDragging(null);
-              setDropBefore(null);
-            }}
-            {...dropProps(f.path)}
-          >
-            <Icon icon={entryIcon({ name: f.name, is_dir: false, is_symlink: false })} size="xs" className="fm-col-icon" />
-            <span className={gitCode?.(f.path) ? `fm-tab-name fm-git-name fm-git-${gitCode(f.path)}` : "fm-tab-name"}>{f.name}</span>
-            {where && <span className="fm-tab-where">{where}</span>}
-            <span
-              role="button"
-              tabIndex={-1}
-              aria-label={isDirty ? `Close ${f.name} (unsaved changes)` : `Close ${f.name}`}
-              className="fm-tab-close"
-              onClick={(e) => {
-                e.stopPropagation();
-                onClose(f.path);
+          <Tooltip key={f.path} content={describe(f.path)}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              className={cls}
+              draggable
+              onClick={() => onActivate(f.path)}
+              onAuxClick={(e) => {
+                if (e.button === 1) onClose(f.path);
               }}
+              onDragStart={(e) => {
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("text/plain", f.path);
+                setDragging(f.path);
+              }}
+              onDragEnd={() => {
+                setDragging(null);
+                setDropBefore(null);
+              }}
+              {...dropProps(f.path)}
             >
-              <Icon icon={X} size="xs" />
-            </span>
-          </button>
+              <Icon icon={entryIcon({ name: f.name, is_dir: false, is_symlink: false })} size="xs" className="fm-col-icon" />
+              <span className={gitCode?.(f.path) ? `fm-tab-name fm-git-name fm-git-${gitCode(f.path)}` : "fm-tab-name"}>{f.name}</span>
+              {where && <span className="fm-tab-where">{where}</span>}
+              <span
+                role="button"
+                tabIndex={-1}
+                aria-label={isDirty ? `Close ${f.name} (unsaved changes)` : `Close ${f.name}`}
+                className="fm-tab-close"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClose(f.path);
+                }}
+              >
+                <Icon icon={X} size="xs" />
+              </span>
+            </button>
+          </Tooltip>
         );
       })}
       {/* The strip's empty end: dropping here moves a tab to the last place. */}

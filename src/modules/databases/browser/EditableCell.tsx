@@ -1,3 +1,4 @@
+import { Tooltip } from "../../../ui";
 import { useEffect, useRef, useState } from "react";
 import type { Cell } from "../api";
 
@@ -88,21 +89,22 @@ export default function EditableCell({
   if (!editable) return <span className={classes}>{display}</span>;
 
   return (
-    <button
-      type="button"
-      className={classes}
-      // Double-click to edit, matching the drill-in gesture DataTable already
-      // uses; a single click would fight with selecting text in a cell.
-      onDoubleClick={start}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === "F2") {
-          e.preventDefault();
-          start();
-        }
-      }}
-      title="Double-click to edit"
-    >
-      {display}
-    </button>
+    <Tooltip content="Double-click to edit">
+      <button
+        type="button"
+        className={classes}
+        // Double-click to edit, matching the drill-in gesture DataTable already
+        // uses; a single click would fight with selecting text in a cell.
+        onDoubleClick={start}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === "F2") {
+            e.preventDefault();
+            start();
+          }
+        }}
+      >
+        {display}
+      </button>
+    </Tooltip>
   );
 }

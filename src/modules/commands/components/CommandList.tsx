@@ -1,3 +1,4 @@
+import { Tooltip } from "../../../ui";
 import { ReactNode, useEffect, useState } from "react";
 import { Badge } from "../../../ui";
 import { Icon } from "../../../ui/Icon";
@@ -77,25 +78,26 @@ export function CommandList({ sections, searching, compact = false, storageKey, 
                   <ul className="cmd-rows">
                     {category.commands.map((command) => (
                       <li key={command.id} className="cmd-row">
-                        <button
-                          type="button"
-                          className="cmd-row-main"
-                          title={`${pickLabel}: ${command.command}`}
-                          onClick={() => onPick(command)}
-                        >
-                          <span className="cmd-row-title">
-                            {command.danger && (
-                              <span className="cmd-row-danger" title="Destructive: asks before running">
-                                <Icon icon={TriangleAlert} size="xs" />
-                              </span>
+                        <Tooltip content={`${pickLabel}: ${command.command}`}>
+                          <button
+                            type="button"
+                            className="cmd-row-main"
+                            onClick={() => onPick(command)}
+                          >
+                            <span className="cmd-row-title">
+                              {command.danger && (
+                                <span className="cmd-row-danger" title="Destructive: asks before running">
+                                  <Icon icon={TriangleAlert} size="xs" />
+                                </span>
+                              )}
+                              {command.title}
+                            </span>
+                            <code className="cmd-row-command">{command.command}</code>
+                            {!compact && command.description && (
+                              <span className="cmd-row-description">{command.description}</span>
                             )}
-                            {command.title}
-                          </span>
-                          <code className="cmd-row-command">{command.command}</code>
-                          {!compact && command.description && (
-                            <span className="cmd-row-description">{command.description}</span>
-                          )}
-                        </button>
+                          </button>
+                        </Tooltip>
                         <span className="cmd-row-actions">
                           {!compact && command.scope === "personal" && <Badge tone="accent">personal</Badge>}
                           {actions(command)}

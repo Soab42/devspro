@@ -97,6 +97,7 @@ export default function KeysTab({ keys }: { keys: Resource<SshKey[]> }) {
           <IconButton
             icon={Trash2}
             label="Delete"
+            tooltip="Delete this key pair from your .ssh folder"
             variant="danger"
             loading={busyName === k.name}
             onClick={() => handleDelete(k)}

@@ -111,6 +111,8 @@ export { Modal, ModalFooter } from "./Modal";
 export type { ModalProps, ModalFooterProps, ModalSize } from "./Modal";
 
 export { Menu, ActionGroup } from "./Menu";
+export { Tooltip, useTooltip, placeTooltip } from "./Tooltip";
+export type { TooltipContent } from "./Tooltip";
 export type { MenuProps, MenuItem } from "./Menu";
 
 export { Meter, meterSeverity } from "./Meter";

@@ -144,7 +144,7 @@ function BookmarksPane({
                 <IconButton icon={ChevronUp} label="Move up" size="sm" disabled={i === 0} onClick={() => void move(b, -1)} />
                 <IconButton icon={ChevronDown} label="Move down" size="sm" disabled={i === bookmarks.length - 1} onClick={() => void move(b, 1)} />
                 <IconButton icon={Pencil} label="Edit" size="sm" onClick={() => startEdit(b)} />
-                <IconButton icon={Trash2} label="Delete" size="sm" variant="danger" onClick={() => void remove(b)} />
+                <IconButton icon={Trash2} label="Delete" tooltip="Delete this bookmark" size="sm" variant="danger" onClick={() => void remove(b)} />
               </span>
             ),
           },
@@ -231,7 +231,7 @@ function PasswordsPane({ onError }: { onError: (m: string) => void }) {
               <span className="browser-library-actions">
                 <IconButton icon={revealed[c.id] !== undefined ? EyeOff : Eye} label={revealed[c.id] !== undefined ? "Hide" : "Show"} size="sm" onClick={() => void toggle(c)} />
                 <IconButton icon={Copy} label="Copy password" size="sm" onClick={() => void copy(c)} />
-                <IconButton icon={Trash2} label="Delete" size="sm" variant="danger" onClick={() => void remove(c)} />
+                <IconButton icon={Trash2} label="Delete" tooltip="Delete this saved login" size="sm" variant="danger" onClick={() => void remove(c)} />
               </span>
             ),
           },
@@ -300,7 +300,7 @@ function HistoryPane({ onOpen, onError }: { onOpen: (url: string) => void; onErr
             header: "",
             headerLabel: "Actions",
             align: "end",
-            render: (h) => <IconButton icon={Trash2} label="Remove" size="sm" variant="danger" onClick={() => void remove(h)} />,
+            render: (h) => <IconButton icon={Trash2} label="Remove" tooltip="Remove this page from history" size="sm" variant="danger" onClick={() => void remove(h)} />,
           },
         ]}
       />

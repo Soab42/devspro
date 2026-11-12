@@ -162,6 +162,7 @@ export const GroupTable = memo(function GroupTable({
                 <IconButton
                   icon={Square}
                   label="Stop"
+                  tooltip="Stop this container. It can be started again."
                   loading={busy}
                   onClick={() => onLifecycle("stop", c)}
                 />

@@ -1,3 +1,4 @@
+import { Tooltip } from "../../../ui";
 import { DragEvent, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
@@ -643,33 +644,33 @@ export default function TerminalsTab({
             ? `${Object.values(w.dirty).some(Boolean) ? "\u25cf " : ""}${activeFile ? baseName(activeFile.path) : "Editor"}${w.files.length > 1 ? ` +${w.files.length - 1}` : ""}`
             : (state.sessions[w.focused]?.title ?? "Terminal");
         return (
-          <button
-            key={w.id}
-            type="button"
-            role="tab"
-            aria-selected={w.id === state.activeWindow}
-            className={`term-window-tab${w.id === state.activeWindow ? " term-window-tab-active" : ""}`}
-            onClick={() => dispatch({ type: "activate-window", windowId: w.id })}
-            onAuxClick={(e) => {
-              if (e.button === 1) dispatch({ type: "close-window", windowId: w.id });
-            }}
-            title={w.kind === "editor" ? `${w.files.length} open file${w.files.length === 1 ? "" : "s"}` : `Window ${w.name}: ${label}`}
-          >
-            <span className="term-window-ordinal">{w.name}</span>
-            <span className="term-window-label">{label}</span>
-            <span
-              role="button"
-              tabIndex={-1}
-              aria-label="Close"
-              className="term-window-close"
-              onClick={(e) => {
-                e.stopPropagation();
-                dispatch({ type: "close-window", windowId: w.id });
+          <Tooltip key={w.id} content={w.kind === "editor" ? `${w.files.length} open file${w.files.length === 1 ? "" : "s"}` : `Window ${w.name}: ${label}`}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={w.id === state.activeWindow}
+              className={`term-window-tab${w.id === state.activeWindow ? " term-window-tab-active" : ""}`}
+              onClick={() => dispatch({ type: "activate-window", windowId: w.id })}
+              onAuxClick={(e) => {
+                if (e.button === 1) dispatch({ type: "close-window", windowId: w.id });
               }}
             >
-              <Icon icon={X} size="xs" />
-            </span>
-          </button>
+              <span className="term-window-ordinal">{w.name}</span>
+              <span className="term-window-label">{label}</span>
+              <span
+                role="button"
+                tabIndex={-1}
+                aria-label="Close"
+                className="term-window-close"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  dispatch({ type: "close-window", windowId: w.id });
+                }}
+              >
+                <Icon icon={X} size="xs" />
+              </span>
+            </button>
+          </Tooltip>
         );
       })}
     </div>

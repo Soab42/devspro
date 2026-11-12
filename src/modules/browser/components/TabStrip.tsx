@@ -1,3 +1,4 @@
+import { Tooltip } from "../../../ui";
 import { MouseEvent, useEffect, useRef, useState } from "react";
 import { Icon } from "../../../ui";
 import { Columns2, Globe, PictureInPicture2, Plus, RotateCw, Star, X, Copy } from "../../../ui/icons";
@@ -84,28 +85,31 @@ export function TabStrip({ tabs, activeId, splitId, onActivate, onClose, onNew, 
           .join(" ");
         return (
           <div key={t.id} className={cls} onContextMenu={(e) => openMenu(e, t.id)} onMouseUp={(e) => onMouseUp(e, t.id)}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={t.id === activeId}
-              className="browser-tab-button"
-              onClick={() => onActivate(t.id)}
-              title={t.url}
-            >
-              <span className="browser-tab-favicon">
-                <Icon icon={t.loading ? RotateCw : t.id === splitId ? Columns2 : Globe} size="xs" className={t.loading ? "browser-spin" : undefined} />
-              </span>
-              <span className="browser-tab-label">{label}</span>
-            </button>
+            <Tooltip content={t.url}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={t.id === activeId}
+                className="browser-tab-button"
+                onClick={() => onActivate(t.id)}
+              >
+                <span className="browser-tab-favicon">
+                  <Icon icon={t.loading ? RotateCw : t.id === splitId ? Columns2 : Globe} size="xs" className={t.loading ? "browser-spin" : undefined} />
+                </span>
+                <span className="browser-tab-label">{label}</span>
+              </button>
+            </Tooltip>
             <button type="button" className="browser-tab-close" aria-label={`Close ${label}`} onClick={() => onClose(t.id)}>
               <Icon icon={X} size="xs" />
             </button>
           </div>
         );
       })}
-      <button type="button" className="browser-tab-new" aria-label="New tab" title="New tab (Ctrl+T)" onClick={onNew}>
-        <Icon icon={Plus} size="sm" />
-      </button>
+      <Tooltip content="New tab" shortcut="Ctrl+T">
+        <button type="button" className="browser-tab-new" aria-label="New tab" onClick={onNew}>
+          <Icon icon={Plus} size="sm" />
+        </button>
+      </Tooltip>
 
       {menu && (
         <div ref={menuRef} className="browser-context" role="menu" style={{ top: menu.y, left: menu.x }}>

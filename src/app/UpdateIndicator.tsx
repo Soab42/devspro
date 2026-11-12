@@ -1,3 +1,4 @@
+import { Tooltip } from "../ui";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Icon } from "../ui";
@@ -29,14 +30,15 @@ export function UpdateIndicator() {
 
   if (!version) return null;
   return (
-    <button
-      type="button"
-      className="update-indicator"
-      onClick={() => navigate(UPDATES_SETTINGS_PATH)}
-      title={`DevsPro ${version} is available`}
-    >
-      <Icon icon={ArrowUpCircle} size="sm" />
-      Update {version}
-    </button>
+    <Tooltip content={`DevsPro ${version} is available`}>
+      <button
+        type="button"
+        className="update-indicator"
+        onClick={() => navigate(UPDATES_SETTINGS_PATH)}
+      >
+        <Icon icon={ArrowUpCircle} size="sm" />
+        Update {version}
+      </button>
+    </Tooltip>
   );
 }

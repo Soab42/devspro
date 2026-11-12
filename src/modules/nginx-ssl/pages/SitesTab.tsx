@@ -305,6 +305,7 @@ export default function SitesTab({
           <IconButton
             icon={Power}
             label={s.enabled ? "Disable" : "Enable"}
+            tooltip={s.enabled ? "Disable: stop serving this site" : "Enable: serve this site again"}
             onClick={() => handleToggle(s)}
           />
           <Menu

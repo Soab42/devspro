@@ -154,6 +154,7 @@ export default function WorkersPage() {
                 <IconButton
                   icon={Square}
                   label="Stop"
+                  tooltip="Stop this worker. It can be started again."
                   loading={busy}
                   onClick={() => handleLifecycle(stopWorker, w, "Stop")}
                 />

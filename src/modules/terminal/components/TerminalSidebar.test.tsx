@@ -110,11 +110,11 @@ describe("each machine keeps its own folder (#3)", () => {
 
     rerender(sidebar(local));
     expect(await screen.findByText("notes")).toBeTruthy();
-    expect(screen.getByTitle(/^\/home\/me /)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "/home/me" })).toBeTruthy();
 
     rerender(sidebar(ssh));
     expect(await screen.findByText("src")).toBeTruthy();
-    expect(screen.getByTitle(/^\/home\/dev\/projects /)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "/home/dev/projects" })).toBeTruthy();
     expect(screen.queryByText(/could not list/)).toBeNull();
   });
 
@@ -128,7 +128,7 @@ describe("each machine keeps its own folder (#3)", () => {
     projectsGone = true;
     rerender(sidebar(ssh));
     expect(await screen.findByText("projects", {}, { timeout: 2000 })).toBeTruthy();
-    expect(screen.getByTitle(/^\/home\/dev /)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "/home/dev" })).toBeTruthy();
     expect(screen.queryByText(/could not list/)).toBeNull();
   });
 });

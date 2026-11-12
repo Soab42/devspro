@@ -1,3 +1,4 @@
+import { Tooltip } from "../../../ui";
 import { useEffect, useMemo, useState } from "react";
 import { unifiedMergeView } from "@codemirror/merge";
 import { Callout, CopyButton, EmptyState, Icon, Modal, Spinner } from "../../../ui";
@@ -76,17 +77,18 @@ export default function GitHistory({
           <ul className="fm-history-list" aria-label="Commits">
             {log?.map((e) => (
               <li key={e.sha}>
-                <button
-                  type="button"
-                  className={e.sha === selected ? "fm-history-item fm-history-item-active" : "fm-history-item"}
-                  onClick={() => setSelected(e.sha)}
-                  title={`${e.summary}\n${e.author} <${e.email}>\n${new Date(e.time * 1000).toLocaleString()}`}
-                >
-                  <span className="fm-history-summary">{e.summary}</span>
-                  <span className="fm-history-meta u-secondary">
-                    {e.author} · {relativeTime(e.time)} · <span className="fm-history-sha">{e.sha.slice(0, 7)}</span>
-                  </span>
-                </button>
+                <Tooltip content={`${e.summary}\n${e.author} <${e.email}>\n${new Date(e.time * 1000).toLocaleString()}`}>
+                  <button
+                    type="button"
+                    className={e.sha === selected ? "fm-history-item fm-history-item-active" : "fm-history-item"}
+                    onClick={() => setSelected(e.sha)}
+                  >
+                    <span className="fm-history-summary">{e.summary}</span>
+                    <span className="fm-history-meta u-secondary">
+                      {e.author} · {relativeTime(e.time)} · <span className="fm-history-sha">{e.sha.slice(0, 7)}</span>
+                    </span>
+                  </button>
+                </Tooltip>
               </li>
             ))}
           </ul>

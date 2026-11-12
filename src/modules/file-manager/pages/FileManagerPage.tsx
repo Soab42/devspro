@@ -1,3 +1,4 @@
+import { Tooltip } from "../../../ui";
 import { CSSProperties, DragEvent, KeyboardEvent, MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -1237,30 +1238,31 @@ export default function FileManagerPage() {
                   <ul className="fm-grid" aria-label={`Contents of ${path ?? ""}`} style={{ "--fm-thumb": `${thumbSize}px` } as CSSProperties}>
                     {visible.map((e) => (
                       <li key={e.path}>
-                        <button
-                          type="button"
-                          className={[
-                            "fm-tile",
-                            selected.includes(e.path) && "fm-tile-selected",
-                            e.is_dir && dropOn === e.path && "fm-drop-target",
-                          ]
-                            .filter(Boolean)
-                            .join(" ")}
-                          aria-pressed={selected.includes(e.path)}
-                          draggable
-                          onClick={(ev) => select(e.path, modsOf(ev))}
-                          onDoubleClick={() => open(e)}
-                          onContextMenu={(ev) => openEntryMenu(ev, e)}
-                          onDragStart={(ev) => dnd.onDragStart(ev, e)}
-                          onDragEnd={dnd.onDragEnd}
-                          {...(e.is_dir ? dropProps(e.path) : {})}
-                          title={e.name}
-                        >
-                          <Thumbnail entry={e} size={thumbRender} className="fm-tile-icon" />
-                          <span className={[e.is_hidden ? "fm-tile-name u-muted" : "fm-tile-name", gitClass(gitMark(e.path, e.is_dir))].filter(Boolean).join(" ")}>
-                            {e.name}
-                          </span>
-                        </button>
+                        <Tooltip content={e.name}>
+                          <button
+                            type="button"
+                            className={[
+                              "fm-tile",
+                              selected.includes(e.path) && "fm-tile-selected",
+                              e.is_dir && dropOn === e.path && "fm-drop-target",
+                            ]
+                              .filter(Boolean)
+                              .join(" ")}
+                            aria-pressed={selected.includes(e.path)}
+                            draggable
+                            onClick={(ev) => select(e.path, modsOf(ev))}
+                            onDoubleClick={() => open(e)}
+                            onContextMenu={(ev) => openEntryMenu(ev, e)}
+                            onDragStart={(ev) => dnd.onDragStart(ev, e)}
+                            onDragEnd={dnd.onDragEnd}
+                            {...(e.is_dir ? dropProps(e.path) : {})}
+                          >
+                            <Thumbnail entry={e} size={thumbRender} className="fm-tile-icon" />
+                            <span className={[e.is_hidden ? "fm-tile-name u-muted" : "fm-tile-name", gitClass(gitMark(e.path, e.is_dir))].filter(Boolean).join(" ")}>
+                              {e.name}
+                            </span>
+                          </button>
+                        </Tooltip>
                       </li>
                     ))}
                   </ul>

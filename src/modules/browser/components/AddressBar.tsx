@@ -1,3 +1,4 @@
+import { Tooltip } from "../../../ui";
 import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Icon } from "../../../ui";
 import { Bookmark as BookmarkIcon, Clock3, Globe, KeyRound, Lock, Search, Star } from "../../../ui/icons";
@@ -141,16 +142,17 @@ export function AddressBar({ url, skin, disabled, bookmarks, bookmarked, logins,
       />
       {url && logins.length > 0 && (
         <div ref={loginsRef} className="browser-address-tool">
-          <button
-            type="button"
-            className="browser-address-button"
-            aria-label={`Saved logins for ${hostOf(url)}`}
-            title="Saved logins"
-            aria-expanded={loginsOpen}
-            onClick={() => setLoginsOpen((o) => !o)}
-          >
-            <Icon icon={KeyRound} size="xs" />
-          </button>
+          <Tooltip content="Saved logins">
+            <button
+              type="button"
+              className="browser-address-button"
+              aria-label={`Saved logins for ${hostOf(url)}`}
+              aria-expanded={loginsOpen}
+              onClick={() => setLoginsOpen((o) => !o)}
+            >
+              <Icon icon={KeyRound} size="xs" />
+            </button>
+          </Tooltip>
           {loginsOpen && (
             <div className="browser-popover" role="menu">
               <div className="browser-popover-title">Fill login</div>
@@ -174,16 +176,17 @@ export function AddressBar({ url, skin, disabled, bookmarks, bookmarked, logins,
         </div>
       )}
       {url && (
-        <button
-          type="button"
-          className={bookmarked ? "browser-address-button browser-address-star-on" : "browser-address-button"}
-          aria-label={bookmarked ? "Remove bookmark" : "Bookmark this page"}
-          title={bookmarked ? "Remove bookmark (Ctrl+D)" : "Bookmark this page (Ctrl+D)"}
-          aria-pressed={bookmarked}
-          onClick={onToggleBookmark}
-        >
-          <Icon icon={Star} size="xs" />
-        </button>
+        <Tooltip content={bookmarked ? "Remove bookmark" : "Bookmark this page"} shortcut="Ctrl+D">
+          <button
+            type="button"
+            className={bookmarked ? "browser-address-button browser-address-star-on" : "browser-address-button"}
+            aria-label={bookmarked ? "Remove bookmark" : "Bookmark this page"}
+            aria-pressed={bookmarked}
+            onClick={onToggleBookmark}
+          >
+            <Icon icon={Star} size="xs" />
+          </button>
+        </Tooltip>
       )}
       {suggestions.length > 0 && (
         <ul className="browser-suggestions" role="listbox">

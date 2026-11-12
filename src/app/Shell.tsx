@@ -347,6 +347,7 @@ function MainShell() {
           <IconButton
             icon={PanelRight}
             label={dock.open ? "Hide terminal" : "Show terminal"}
+            shortcut="Ctrl+`"
             aria-keyshortcuts="Control+` Meta+`"
             variant="ghost"
             aria-pressed={dock.open}

@@ -1,3 +1,4 @@
+import { Tooltip } from "./Tooltip";
 import { HTMLAttributes, PointerEvent as ReactPointerEvent, ReactNode, useState } from "react";
 import { Icon } from "./Icon";
 import type { LucideIcon } from "./icons";
@@ -78,7 +79,9 @@ export function SplitView({ aside, children, asideWidth = 200, asideLabel, resiz
         {aside}
       </aside>
       {resizable && (
-        <div className="split-view-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" onPointerDown={startResize} />
+        <Tooltip content="Drag to resize" atPointer>
+          <div className="split-view-resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" onPointerDown={startResize} />
+        </Tooltip>
       )}
       <div className="split-view-main">{children}</div>
     </div>
@@ -127,16 +130,17 @@ export function SideList({ title, items }: SideListProps) {
               {item.meta && <span className="side-list-item-meta">{item.meta}</span>}
             </button>
             {item.action && (
-              <button
-                type="button"
-                className="side-list-item-action"
-                aria-label={item.action.label}
-                title={item.action.label}
-                disabled={item.action.disabled}
-                onClick={item.action.onClick}
-              >
-                <Icon icon={item.action.icon} size="xs" />
-              </button>
+              <Tooltip content={item.action.label}>
+                <button
+                  type="button"
+                  className="side-list-item-action"
+                  aria-label={item.action.label}
+                  disabled={item.action.disabled}
+                  onClick={item.action.onClick}
+                >
+                  <Icon icon={item.action.icon} size="xs" />
+                </button>
+              </Tooltip>
             )}
           </li>
         ))}
