@@ -333,3 +333,18 @@ export const termHostStats = (session: string | null) =>
  */
 export const termRemoteCwd = (session: string, terminalId: string) =>
   invoke<string | null>("term_remote_cwd", { session, marker: terminalId });
+
+/* ---- connections that stop answering ---- */
+
+/**
+ * Sent when an SFTP connection stops answering its keepalives (see
+ * `sftp.rs`): the server went away, or the network dropped it. Calls on it
+ * fail at once from then on; the way back is a new connection.
+ */
+export interface SftpDropped {
+  session: string;
+  reason: string;
+}
+
+export const onSftpDropped = (cb: (dropped: SftpDropped) => void) =>
+  listen<SftpDropped>("sftp:dropped", (e) => cb(e.payload));

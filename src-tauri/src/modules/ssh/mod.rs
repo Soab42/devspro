@@ -19,6 +19,7 @@
 
 pub mod config;
 pub mod hosts;
+pub mod idle;
 pub mod key_perms;
 pub mod keys;
 pub mod passwords;

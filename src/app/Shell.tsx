@@ -15,6 +15,7 @@ import {
 import { useModules } from "./ModulesContext";
 import { ThemeControl } from "./ThemeControl";
 import { UpdateIndicator } from "./UpdateIndicator";
+import { IdleWarning } from "./IdleWarning";
 import { useLayoutMode } from "./useLayoutMode";
 import { useBackgroundSessions } from "./backgroundSessions";
 import { CommandPalette } from "./CommandPalette";
@@ -357,6 +358,8 @@ function MainShell() {
             onLock={lock}
           />
         </header>
+
+        <IdleWarning />
 
         <main className="content">
           <PageBoundary />

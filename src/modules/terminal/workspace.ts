@@ -2,6 +2,7 @@ import {
   leaf,
   neighbourLeaf,
   removeLeaf,
+  renameLeaf,
   setSplitSizes,
   splitLeaf,
   type PaneNode,
@@ -29,6 +30,8 @@ export interface TerminalSession {
   title: string;
   command: ShellCommand;
   exited: boolean;
+  /** How the process ended: ssh exits 255 when the connection fails or drops. */
+  exitCode?: number | null;
   /** Last working directory the shell reported, for the file browser to follow. */
   cwd: string | null;
   /** A folder to `cd` into once the prompt appears — "Open in Terminal" from Files. Local shells only. */
@@ -96,7 +99,9 @@ export type WorkspaceAction =
   | { type: "close-file"; key: string }
   | { type: "editor-dirty"; key: string; dirty: boolean }
   | { type: "resize"; windowId: string; splitId: string; sizes: number[] }
-  | { type: "exited"; id: string }
+  | { type: "exited"; id: string; code?: number | null }
+  /** The pane's shell starts again under a new session id: Reconnect, Restart. */
+  | { type: "restart"; id: string; newId: string }
   | { type: "cwd"; id: string; cwd: string }
   /** The pane left for its own OS window: drop it from the tree, forget the session, kill nothing. */
   | { type: "detach"; id: string };
@@ -334,7 +339,23 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case "exited": {
       const session = state.sessions[action.id];
       if (!session) return state;
-      return { ...state, sessions: { ...state.sessions, [action.id]: { ...session, exited: true } } };
+      return { ...state, sessions: { ...state.sessions, [action.id]: { ...session, exited: true, exitCode: action.code } } };
+    }
+    case "restart": {
+      const session = state.sessions[action.id];
+      if (!session) return state;
+      const sessions = { ...state.sessions };
+      delete sessions[action.id];
+      sessions[action.newId] = { ...session, id: action.newId, exited: false, exitCode: undefined, cwd: null };
+      return {
+        ...state,
+        sessions,
+        windows: state.windows.map((w) =>
+          w.kind === "terminal"
+            ? { ...w, root: renameLeaf(w.root, action.id, action.newId), focused: w.focused === action.id ? action.newId : w.focused }
+            : w,
+        ),
+      };
     }
     case "cwd": {
       const session = state.sessions[action.id];

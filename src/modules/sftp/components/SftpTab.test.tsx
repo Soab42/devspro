@@ -407,3 +407,20 @@ describe("the local pane", () => {
     await waitFor(() => expect(calls("fm_trash")).toEqual([{ path: "/home/me/notes.md" }]));
   });
 });
+
+describe("a lost connection", () => {
+  it("says so above the panes and reconnects in the same tab", async () => {
+    const onReconnect = vi.fn();
+    const lost = { id: "s1", host, dropped: "The server stopped responding." };
+    render(
+      <ConfirmProvider>
+        <SftpTab sessions={[lost]} activeId="s1" hosts={[host]} layout="side" onReconnect={onReconnect} />
+      </ConfirmProvider>,
+    );
+    expect(screen.getByText("Disconnected from web")).toBeDefined();
+    expect(screen.getByText(/The server stopped responding\./)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
+    expect(onReconnect).toHaveBeenCalledWith(lost);
+  });
+});
+

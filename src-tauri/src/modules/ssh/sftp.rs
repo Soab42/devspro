@@ -11,8 +11,9 @@ use ssh2::{Session, Sftp};
 use std::collections::HashMap;
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, State};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, State};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -24,7 +25,129 @@ pub struct SftpSession {
     sftp: Sftp,
 }
 
-pub type SftpMap = Mutex<HashMap<String, SftpSession>>;
+/// One open connection: the session behind its own lock, so a slow or dead
+/// connection holds up only its own calls, never another host's, and how
+/// healthy it last looked.
+pub struct SftpConn {
+    inner: Mutex<SftpSession>,
+    health: Health,
+    /// When someone last used it — any call, never the keepalives — for the
+    /// idle timeout (`idle.rs`), and the host's name to say so with.
+    activity: Arc<super::idle::Activity>,
+    name: String,
+}
+
+/// When the connection last answered, and why it was given up on.
+struct Health {
+    last_ok: Mutex<Instant>,
+    dropped: Mutex<Option<String>>,
+}
+
+impl Health {
+    fn new() -> Self {
+        Health { last_ok: Mutex::new(Instant::now()), dropped: Mutex::new(None) }
+    }
+    fn touch(&self) {
+        if let Ok(mut t) = self.last_ok.lock() {
+            *t = Instant::now();
+        }
+    }
+    fn idle_for(&self) -> Duration {
+        self.last_ok.lock().map(|t| t.elapsed()).unwrap_or_default()
+    }
+    fn dropped(&self) -> Option<String> {
+        self.dropped.lock().ok().and_then(|d| d.clone())
+    }
+    fn drop_with(&self, reason: String) {
+        if let Ok(mut d) = self.dropped.lock() {
+            *d = Some(reason);
+        }
+    }
+}
+
+pub type SftpMap = Mutex<HashMap<String, Arc<SftpConn>>>;
+
+/// Calls on a connection that was found dead fail at once with this prefix
+/// and the reason, instead of each waiting out the I/O timeout.
+pub const DROPPED_PREFIX: &str = "SFTP_DROPPED:";
+
+/// Emitted when a connection stops answering: `{ session, reason }`.
+pub const DROPPED_EVENT: &str = "sftp:dropped";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SftpDropped {
+    pub session: String,
+    pub reason: String,
+}
+
+/// How often the watcher looks at a connection.
+const WATCH_EVERY: Duration = Duration::from_secs(10);
+/// Quiet for this long, the watcher sends a request: it keeps routers and
+/// firewalls from dropping an idle connection (a keepalive), and proves the
+/// server still answers.
+const KEEPALIVE_AFTER: Duration = Duration::from_secs(30);
+/// Unanswered requests in a row before the connection counts as lost.
+const MISSES_ALLOWED: u32 = 2;
+
+/// Why a keepalive failed, in words for the user.
+fn drop_reason(e: &ssh2::Error) -> String {
+    // LIBSSH2_ERROR_TIMEOUT: nothing came back within the I/O timeout.
+    // Anything else — a socket error, a closed channel — means the other end
+    // went away; libssh2's own words ("Unable to send SYMLINK/READLINK
+    // command") would only puzzle.
+    if matches!(e.code(), ssh2::ErrorCode::Session(-9)) {
+        "The server stopped responding.".to_string()
+    } else {
+        "The server closed the connection.".to_string()
+    }
+}
+
+/// Watches one connection for as long as it is open: a keepalive whenever it
+/// has been quiet for `KEEPALIVE_AFTER`, and when those go unanswered, the
+/// connection is marked dropped and the frontend told. A connection busy with
+/// a call (a transfer) is skipped: traffic is already flowing, and a dead link
+/// fails that call on its own.
+fn watch(app: AppHandle, id: String) {
+    std::thread::spawn(move || {
+        let mut misses = 0;
+        loop {
+            std::thread::sleep(WATCH_EVERY);
+            let conn = {
+                let state = app.state::<SshState>();
+                let Ok(map) = state.sftp.lock() else { return };
+                match map.get(&id) {
+                    Some(conn) => Arc::clone(conn),
+                    None => return,
+                }
+            };
+            if conn.health.dropped().is_some() {
+                return;
+            }
+            if conn.health.idle_for() < KEEPALIVE_AFTER {
+                misses = 0;
+                continue;
+            }
+            let Ok(sess) = conn.inner.try_lock() else { continue };
+            let answer = sess.sftp.realpath(Path::new("."));
+            drop(sess);
+            match answer {
+                Ok(_) => {
+                    conn.health.touch();
+                    misses = 0;
+                }
+                Err(e) => {
+                    misses += 1;
+                    if misses >= MISSES_ALLOWED {
+                        let reason = drop_reason(&e);
+                        conn.health.drop_with(reason.clone());
+                        let _ = app.emit(DROPPED_EVENT, SftpDropped { session: id.clone(), reason });
+                        return;
+                    }
+                }
+            }
+        }
+    });
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SftpEntry {
@@ -129,14 +252,71 @@ pub fn exec_on_session(state: &SshState, id: &str, script: &str) -> Result<Strin
     })
 }
 
+/// Every connection still alive, and how long since it was last used.
+pub fn activity(state: &SshState) -> Vec<(super::idle::IdleSession, Duration)> {
+    let Ok(map) = state.sftp.lock() else { return Vec::new() };
+    map.iter()
+        .filter(|(_, conn)| conn.health.dropped().is_none())
+        .map(|(id, conn)| {
+            let session = super::idle::IdleSession { id: id.clone(), kind: "sftp", name: conn.name.clone() };
+            (session, conn.activity.idle_for())
+        })
+        .collect()
+}
+
+/// Closes a connection left unused past the limit, the way a lost one is
+/// closed: calls fail at once with `reason`, and its tab offers Reconnect.
+pub fn end_idle(app: &AppHandle, state: &SshState, id: &str, reason: &str) {
+    let conn = {
+        let Ok(map) = state.sftp.lock() else { return };
+        match map.get(id) {
+            Some(conn) => Arc::clone(conn),
+            None => return,
+        }
+    };
+    conn.health.drop_with(reason.to_string());
+    let _ = app.emit(DROPPED_EVENT, SftpDropped { session: id.to_string(), reason: reason.to_string() });
+    std::thread::spawn(move || {
+        if let Ok(s) = conn.inner.lock() {
+            let _ = s.session.disconnect(None, "idle", None);
+        }
+    });
+}
+
+/// Stay connected: these connections count as just used.
+pub fn touch(state: &SshState, ids: &[String]) {
+    if let Ok(map) = state.sftp.lock() {
+        for id in ids {
+            if let Some(conn) = map.get(id) {
+                conn.activity.touch();
+            }
+        }
+    }
+}
+
+/// Runs `f` on one connection. The map is locked only to find it; the call
+/// itself holds that connection's own lock. A connection already found dead
+/// fails at once (`DROPPED_PREFIX`), and every success counts as activity, so
+/// the watcher only pings a connection nobody is using.
 fn with_session<T>(
     state: &SshState,
     id: &str,
     f: impl FnOnce(&SftpSession) -> Result<T, String>,
 ) -> Result<T, String> {
-    let map = state.sftp.lock().map_err(|e| e.to_string())?;
-    let sess = map.get(id).ok_or("SFTP session is not connected")?;
-    f(sess)
+    let conn = {
+        let map = state.sftp.lock().map_err(|e| e.to_string())?;
+        Arc::clone(map.get(id).ok_or("SFTP session is not connected")?)
+    };
+    if let Some(reason) = conn.health.dropped() {
+        return Err(format!("{DROPPED_PREFIX}{reason}"));
+    }
+    let sess = conn.inner.lock().map_err(|e| e.to_string())?;
+    conn.activity.touch();
+    let result = f(&sess);
+    if result.is_ok() {
+        conn.health.touch();
+    }
+    result
 }
 
 /// Opens a session and returns its id. An unknown host key fails with
@@ -161,11 +341,14 @@ pub fn sftp_connect(
     let session = super::passwords::connect_host(&app, &db, &host, password, passphrase, remember.unwrap_or(false))?;
     let sftp = session.sftp().map_err(|e| format!("could not start SFTP: {}", e.message()))?;
     let id = uuid::Uuid::new_v4().to_string();
-    state
-        .sftp
-        .lock()
-        .map_err(|e| e.to_string())?
-        .insert(id.clone(), SftpSession { session, sftp });
+    let conn = SftpConn {
+        inner: Mutex::new(SftpSession { session, sftp }),
+        health: Health::new(),
+        activity: super::idle::Activity::new(),
+        name: host.name.clone(),
+    };
+    state.sftp.lock().map_err(|e| e.to_string())?.insert(id.clone(), Arc::new(conn));
+    watch(app, id.clone());
     Ok(id)
 }
 
@@ -181,8 +364,14 @@ pub fn sftp_trust_host(db: State<crate::db::Db>, host_id: String) -> Result<Stri
 #[tauri::command(async)]
 pub fn sftp_disconnect(state: State<SshState>, session: String) -> Result<(), String> {
     let removed = state.sftp.lock().map_err(|e| e.to_string())?.remove(&session);
-    if let Some(s) = removed {
-        let _ = s.session.disconnect(None, "closed", None);
+    // Off the caller's thread: saying goodbye to a server that stopped
+    // answering would otherwise wait out the I/O timeout.
+    if let Some(conn) = removed {
+        std::thread::spawn(move || {
+            if let Ok(s) = conn.inner.lock() {
+                let _ = s.session.disconnect(None, "closed", None);
+            }
+        });
     }
     Ok(())
 }
@@ -950,6 +1139,23 @@ pub fn upload_target(remote_dir: &str, local: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn health_counts_quiet_time_and_remembers_why_it_dropped() {
+        let h = Health::new();
+        assert!(h.idle_for() < Duration::from_secs(1));
+        assert!(h.dropped().is_none());
+        h.drop_with("The server stopped responding.".to_string());
+        assert_eq!(h.dropped().as_deref(), Some("The server stopped responding."));
+    }
+
+    #[test]
+    fn a_timeout_reads_as_a_server_that_stopped_answering() {
+        let timeout = ssh2::Error::new(ssh2::ErrorCode::Session(-9), "Timed out waiting on socket");
+        assert_eq!(drop_reason(&timeout), "The server stopped responding.");
+        let closed = ssh2::Error::new(ssh2::ErrorCode::Session(-13), "socket disconnect");
+        assert_eq!(drop_reason(&closed), "The server closed the connection.");
+    }
 
     #[test]
     fn server_moves_refuse_what_would_break() {

@@ -12,7 +12,14 @@ import SftpTab, {
   readPaneLayout,
   storePaneLayout,
 } from "../components/SftpTab";
-import { addSftpSession, removeSftpSession, setActiveSftpSession, useSftpSessions } from "../sessionStore";
+import {
+  type SftpSessionInfo,
+  addSftpSession,
+  removeSftpSession,
+  replaceSftpSession,
+  setActiveSftpSession,
+  useSftpSessions,
+} from "../sessionStore";
 
 /**
  * The SFTP module: a two-pane file browser per connected host. Opens with
@@ -40,6 +47,7 @@ export default function SftpPage() {
   }
 
   const hostList = hosts.data ?? [];
+  const liveCount = sessions.filter((s) => !s.dropped).length;
 
   // A popped-out window reconnects to the host in front (`?host=`, the same
   // deep link the SSH module uses); with nothing connected it starts empty.
@@ -57,6 +65,22 @@ export default function SftpPage() {
       );
       if (id === null) return;
       addSftpSession({ id, host });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setConnecting(false);
+    }
+  }
+
+  /** A lost connection, opened again in its own tab, folders and all. */
+  async function reconnect(lost: SftpSessionInfo) {
+    setConnecting(true);
+    setError(null);
+    try {
+      const id = await connectFlow.run(lost.host, (creds) => sftpConnect(lost.host.id, creds));
+      if (id === null) return;
+      replaceSftpSession(lost.id, { id, host: lost.host });
+      void sftpDisconnect(lost.id).catch(() => undefined);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -87,9 +111,8 @@ export default function SftpPage() {
       icon={module.icon}
       status={statusOf(hosts)}
       meta={
-        sessions.length > 0 && (
-          <Badge tone="accent">{sessions.length} connected</Badge>
-        )
+        // A lost connection's tab stays (for Reconnect), but it isn't connected.
+        liveCount > 0 && <Badge tone="accent">{liveCount} connected</Badge>
       }
       actions={
         <SftpControls
@@ -118,6 +141,7 @@ export default function SftpPage() {
         layout={layout}
         connecting={connecting}
         onConnect={connect}
+        onReconnect={reconnect}
         onAddHost={() => navigate("/ssh")}
       />
       {connectFlow.element}

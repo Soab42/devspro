@@ -3,6 +3,7 @@ import type { SftpEntry, SshHost } from "./api";
 import {
   baseName,
   cdCommand,
+  errorMessage,
   followHookCommand,
   shellQuote,
   formatModified,
@@ -210,3 +211,13 @@ describe("auth failure hints", () => {
     expect(samePath("/home/me/.ssh/K", "/home/me/.ssh/k")).toBe(false);
   });
 });
+
+describe("errorMessage", () => {
+  it("turns a lost connection's error into words", () => {
+    expect(errorMessage("SFTP_DROPPED:The server stopped responding.")).toBe(
+      "Disconnected: The server stopped responding. Reconnect to carry on.",
+    );
+    expect(errorMessage(new Error("permission denied"))).toBe("permission denied");
+  });
+});
+

@@ -159,8 +159,14 @@ export function keysIgnoredByAgentMode<K extends { name: string; path: string; h
   );
 }
 
+/** What a call on a connection already found dead fails with (`sftp.rs`). */
+const DROPPED_PREFIX = "SFTP_DROPPED:";
+
 export function errorMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  const message = e instanceof Error ? e.message : String(e);
+  return message.startsWith(DROPPED_PREFIX)
+    ? `Disconnected: ${message.slice(DROPPED_PREFIX.length)} Reconnect to carry on.`
+    : message;
 }
 
 /** Text a host form can be rejected with before a round trip to Rust. */

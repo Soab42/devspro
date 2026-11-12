@@ -104,6 +104,8 @@ pub fn run() {
             // After the Db and MemoryState it reads are managed. Runs for the
             // life of the process, window open or not.
             memory::watchdog::start(app.handle().clone());
+            // Disconnects remote sessions left unused, when Settings asks it to.
+            ssh::idle::start(app.handle().clone());
             updater::start_background_checks(app.handle().clone());
 
             tray::setup(app.handle())?;
@@ -397,6 +399,7 @@ pub fn run() {
             ssh::pty::pty_adopt,
             ssh::pty::pty_cwd,
             ssh::shells::terminal_shells,
+            ssh::idle::remote_keep_alive,
             ssh::sftp::sftp_connect,
             ssh::remote_cwd::term_remote_cwd,
             ssh::sftp::sftp_trust_host,

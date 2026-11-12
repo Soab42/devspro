@@ -450,6 +450,12 @@
   padding: clamp(1rem, 2vw, 2rem);
 }
 
+/* The idle timeout's minute of notice, above whatever page is open. */
+.idle-warning {
+  flex-shrink: 0;
+  padding: var(--space-3) clamp(1rem, 2vw, 2rem) 0;
+}
+
 /* Shown while a lazily loaded page's code is being fetched. */
 .content-loading {
   display: flex;

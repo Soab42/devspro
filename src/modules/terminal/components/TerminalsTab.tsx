@@ -13,13 +13,24 @@ import {
   Plus,
   SquareSplitHorizontal,
   SquareSplitVertical,
+  RotateCw,
   Server,
   X,
 } from "../../../ui/icons";
 import { Icon } from "../../../ui/Icon";
 import { PaneLayout } from "../../../ui/PaneLayout";
 import { TerminalWorkspace, clampAside, hideNextHook } from "../../../ui/Terminal";
-import { saveHost, sftpConnect, sftpDisconnect, sftpUpload, sftpUploadTemp, termRemoteCwd, writePty, type SshHost } from "../../ssh/api";
+import {
+  onSftpDropped,
+  saveHost,
+  sftpConnect,
+  sftpDisconnect,
+  sftpUpload,
+  sftpUploadTemp,
+  termRemoteCwd,
+  writePty,
+  type SshHost,
+} from "../../ssh/api";
 import HostPicker from "../../ssh/components/HostPicker";
 import { useConnectFlow } from "../../ssh/components/useConnectFlow";
 import { elementAtPoint, endFileDrag, hasFileDrag, readFileDrag, useOsFileDrop, type Point } from "../../ssh/dnd";
@@ -38,6 +49,7 @@ import {
   type WorkspaceState,
 } from "../workspace";
 import { createWorkspaceStore, keptWorkspace } from "../workspaceStore";
+import { useIdleReasons } from "../../ssh/idle";
 import HostStatsBar from "./HostStatsBar";
 import TerminalSidebar, { type RemoteBrowser } from "./TerminalSidebar";
 
@@ -263,6 +275,8 @@ export default function TerminalsTab({
   }
 
   /* ---- the follow-along browser's remote sessions, one per host ---- */
+  // Why the idle timeout closed a pane, said instead of "the session ended".
+  const idleReasons = useIdleReasons();
   const [sftp, setSftp] = useState<Record<string, string>>(() => ({ ...store.sftp }));
   useEffect(() => {
     store.sftp = sftp;
@@ -315,6 +329,30 @@ export default function TerminalsTab({
       off?.();
     };
   }, [store]);
+
+  // The browser's connection to a host stopped answering: forget it, and say
+  // why where the file browser offers to connect again.
+  useEffect(() => {
+    let off: (() => void) | null = null;
+    let gone = false;
+    void onSftpDropped(({ session, reason }) => {
+      const hostId = Object.keys(sftpRef.current).find((h) => sftpRef.current[h] === session);
+      if (!hostId) return;
+      setSftp((prev) => {
+        const next = { ...prev };
+        delete next[hostId];
+        return next;
+      });
+      setSftpFailed((prev) => ({ ...prev, [hostId]: `Disconnected: ${reason}` }));
+      void sftpDisconnect(session).catch(() => undefined);
+    })
+      .then((unlisten) => (gone ? unlisten() : (off = unlisten)))
+      .catch(() => undefined);
+    return () => {
+      gone = true;
+      off?.();
+    };
+  }, []);
 
   // Browser sessions are ours; drop them with the page, unless the
   // workspace is kept, when they carry on with its shells.
@@ -522,10 +560,18 @@ export default function TerminalsTab({
   useEffect(() => {
     if (!trackedFocus || !trackedSftp) return;
     let stopped = false;
+    // One question at a time: on a connection that stopped answering, each
+    // waits out the I/O timeout, and asking again every 1.5 s piled them up.
+    let inFlight = false;
     const tick = async () => {
-      if (document.hidden) return;
-      const cwd = await termRemoteCwd(trackedSftp, trackedFocus).catch(() => null);
-      if (!stopped && cwd && stateRef.current.sessions[trackedFocus]?.cwd !== cwd) recordCwd(trackedFocus, cwd);
+      if (document.hidden || inFlight) return;
+      inFlight = true;
+      try {
+        const cwd = await termRemoteCwd(trackedSftp, trackedFocus).catch(() => null);
+        if (!stopped && cwd && stateRef.current.sessions[trackedFocus]?.cwd !== cwd) recordCwd(trackedFocus, cwd);
+      } finally {
+        inFlight = false;
+      }
     };
     const timer = window.setInterval(() => void tick(), 1500);
     return () => {
@@ -782,7 +828,7 @@ export default function TerminalsTab({
                         focused={isFocused}
                         attached={s.id === attachedId}
                         persist={!!keep}
-                        onExit={() => dispatch({ type: "exited", id: s.id })}
+                        onExit={(code) => dispatch({ type: "exited", id: s.id, code })}
                         onError={onError}
                         onCwd={(cwd) => recordCwd(s.id, cwd)}
                         onPrompt={
@@ -798,6 +844,19 @@ export default function TerminalsTab({
                         onDetached={() => dispatch({ type: "detach", id: s.id })}
                         onPasteImage={(local) => pasteImageInto(s.id, local)}
                       />
+                      {s.exited && (
+                        <div className="term-pane-ended" role="status">
+                          <span>{idleReasons[s.id] ?? endedMessage(s, hosts)}</span>
+                          <Button
+                            size="sm"
+                            variant={s.command === "local" ? "secondary" : "primary"}
+                            icon={RotateCw}
+                            onClick={() => dispatch({ type: "restart", id: s.id, newId: crypto.randomUUID() })}
+                          >
+                            {s.command === "local" ? "Restart" : "Reconnect"}
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   );
                 }}
@@ -881,4 +940,18 @@ function TerminalLauncher({
       )}
     </div>
   );
+}
+
+/**
+ * Why a pane's shell is gone, in words. ssh exits 255 when it couldn't reach
+ * the host or the connection dropped (90 s without an answer to its
+ * keepalives); anything else is the remote shell ending on its own.
+ */
+export function endedMessage(session: TerminalSession, hosts: SshHost[]): string {
+  if (session.command === "local") return "The shell exited.";
+  const hostId = session.command.ssh;
+  const name = hosts.find((h) => h.id === hostId)?.name ?? "the server";
+  return session.exitCode === 255
+    ? `The connection to ${name} was lost.`
+    : `The session on ${name} ended.`;
 }

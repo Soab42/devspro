@@ -30,6 +30,9 @@ pub struct PtyHandle {
     /// terminal transfers ownership with `pty_adopt` so the main window can
     /// close (or its tab can) without taking the session down.
     owner: String,
+    /// For an SSH terminal: the host's name and when it was last used (input
+    /// or output), for the idle timeout (`idle.rs`). None for a local shell.
+    remote: Option<(String, std::sync::Arc<super::idle::Activity>)>,
 }
 
 impl PtyHandle {
@@ -164,6 +167,11 @@ pub fn ssh_args(host: &SshHost) -> Vec<String> {
         host.port.to_string(),
         "-o".to_string(),
         "ServerAliveInterval=30".to_string(),
+        // Three unanswered keepalives (90 s) and ssh gives up and exits, so a
+        // dead connection shows as lost instead of a terminal that ignores
+        // every key. Three is ssh's default; said here so it can't drift.
+        "-o".to_string(),
+        "ServerAliveCountMax=3".to_string(),
     ];
     if host.auth == "key" {
         if let Some(key) = host.key_path.as_deref().filter(|k| !k.trim().is_empty()) {
@@ -276,6 +284,7 @@ pub fn spawn(cmd: CommandBuilder, cols: u16, rows: u16) -> Result<(PtyHandle, Bo
             writer,
             child,
             owner: String::new(),
+            remote: None,
         },
         reader,
     ))
@@ -429,6 +438,17 @@ pub fn pty_open(
         let _ = app.emit(&format!("pty:output:{id}"), STANDARD.encode(super::shells::notice_line(notice)));
     }
     handle.owner = window.label().to_string();
+    let activity = host_id.as_ref().map(|_| super::idle::Activity::new());
+    if let (Some(host_id), Some(activity)) = (host_id.as_deref(), activity.as_ref()) {
+        let name = db
+            .0
+            .lock()
+            .ok()
+            .and_then(|conn| super::hosts::find(&conn, host_id).ok())
+            .map(|h| h.name)
+            .unwrap_or_else(|| "the server".to_string());
+        handle.remote = Some((name, std::sync::Arc::clone(activity)));
+    }
     #[cfg(windows)]
     let pid = handle.child.process_id();
     state.pty.lock().map_err(|e| e.to_string())?.insert(id.clone(), handle);
@@ -447,6 +467,9 @@ pub fn pty_open(
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
+                    if let Some(activity) = activity.as_ref() {
+                        activity.touch();
+                    }
                     let _ = pump_app.emit(&output_event, STANDARD.encode(&buf[..n]));
                     if let Some(fill) = autofill.as_mut() {
                         match fill.feed(&buf[..n]) {
@@ -549,6 +572,9 @@ fn wait_for_exit(app: &AppHandle, id: &str, pid: Option<u32>) {
 pub fn pty_write(state: State<SshState>, id: String, data: String) -> Result<(), String> {
     let mut map = state.pty.lock().map_err(|e| e.to_string())?;
     let handle = map.get_mut(&id).ok_or("terminal is not open")?;
+    if let Some((_, activity)) = handle.remote.as_ref() {
+        activity.touch();
+    }
     handle
         .writer
         .write_all(data.as_bytes())
@@ -631,6 +657,39 @@ pub fn pty_close(state: State<SshState>, id: String) -> Result<(), String> {
 
 /// Tears down every open terminal. Called at app exit so no shells or ssh
 /// connections outlive the window.
+/// Every SSH terminal still open, and how long since it was last used.
+pub fn remote_activity(state: &SshState) -> Vec<(super::idle::IdleSession, std::time::Duration)> {
+    let Ok(map) = state.pty.lock() else { return Vec::new() };
+    map.iter()
+        .filter_map(|(id, handle)| {
+            let (name, activity) = handle.remote.as_ref()?;
+            let session = super::idle::IdleSession { id: id.clone(), kind: "ssh", name: name.clone() };
+            Some((session, activity.idle_for()))
+        })
+        .collect()
+}
+
+/// Ends an SSH terminal left unused past the limit. Its pty reports the exit
+/// as usual; `remote:idle-closed` says why.
+pub fn end_idle(state: &SshState, id: &str) {
+    if let Ok(mut map) = state.pty.lock() {
+        if let Some(handle) = map.get_mut(id) {
+            handle.terminate();
+        }
+    }
+}
+
+/// Stay connected: these terminals count as just used.
+pub fn touch(state: &SshState, ids: &[String]) {
+    if let Ok(map) = state.pty.lock() {
+        for id in ids {
+            if let Some((_, activity)) = map.get(id).and_then(|h| h.remote.as_ref()) {
+                activity.touch();
+            }
+        }
+    }
+}
+
 pub fn kill_all(state: &SshState) {
     if let Ok(mut map) = state.pty.lock() {
         for (_, mut handle) in map.drain() {
@@ -696,7 +755,10 @@ mod tests {
     #[test]
     fn ssh_args_include_port_keepalive_and_target() {
         let args = ssh_args(&host("agent", None));
-        assert_eq!(args, ["-p", "2222", "-o", "ServerAliveInterval=30", "deploy@example.com"]);
+        assert_eq!(
+            args,
+            ["-p", "2222", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3", "deploy@example.com"]
+        );
     }
 
     #[test]

@@ -192,3 +192,25 @@ describe("newSession startIn", () => {
     expect(newSession(EMPTY_WORKSPACE, { ssh: "x" }, [], "/tmp").startIn).toBeUndefined();
   });
 });
+
+describe("an ended pane", () => {
+  it("remembers how its process ended", () => {
+    const state = workspaceReducer(build(open("a")), { type: "exited", id: "a", code: 255 });
+    expect(state.sessions.a).toMatchObject({ exited: true, exitCode: 255 });
+  });
+
+  it("restarts in place under a new id: same window, same split, same focus", () => {
+    const before = workspaceReducer(build(open("a"), split("b")), { type: "exited", id: "b", code: 255 });
+    const after = workspaceReducer(before, { type: "restart", id: "b", newId: "b2" });
+    const win = term(after.windows[0]);
+    expect(leafIds(win.root)).toEqual(["a", "b2"]);
+    expect(win.focused).toBe("b2");
+    expect(after.sessions.b).toBeUndefined();
+    expect(after.sessions.b2).toMatchObject({ id: "b2", title: "b", exited: false, exitCode: undefined, cwd: null });
+  });
+
+  it("ignores a restart of a pane that is gone", () => {
+    const state = build(open("a"));
+    expect(workspaceReducer(state, { type: "restart", id: "zz", newId: "n" })).toBe(state);
+  });
+});

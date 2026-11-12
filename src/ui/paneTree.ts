@@ -46,6 +46,13 @@ export function findLeaf(node: PaneNode, id: string): PaneLeaf | null {
   return null;
 }
 
+/** The same tree with leaf `from` called `to`: a pane whose session was replaced. */
+export function renameLeaf(node: PaneNode, from: string, to: string): PaneNode {
+  if (node.kind === "leaf") return node.id === from ? leaf(to) : node;
+  const children = node.children.map((child) => renameLeaf(child, from, to));
+  return children.every((c, i) => c === node.children[i]) ? node : { ...node, children };
+}
+
 function equalShares(n: number): number[] {
   return Array.from({ length: n }, () => 1 / n);
 }

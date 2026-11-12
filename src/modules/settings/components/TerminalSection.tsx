@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Button, Field, FormRow, Section, SegmentedControl, Select, Stack, TextInput } from "../../../ui";
-import { Bot, FolderOpen, SquareTerminal } from "../../../ui/icons";
+import { Bot, FolderOpen, Server, SquareTerminal } from "../../../ui/icons";
+import { IDLE_TIMEOUT_KEY, IDLE_TIMEOUT_OPTIONS } from "../../ssh/idle";
 import {
   AI_KEYS,
   CUSTOM_SHELL,
@@ -276,6 +277,34 @@ export function AiAgentsSection() {
           />
         )}
       </Stack>
+    </Section>
+  );
+}
+
+/**
+ * Disconnecting SSH terminals and SFTP connections nobody has used for a
+ * while. Never by default, which is how it always was.
+ */
+export function RemoteSessionsSection() {
+  const timeout = useChoiceSetting<string>(IDLE_TIMEOUT_KEY, "0");
+  return (
+    <Section
+      title="Remote sessions"
+      icon={Server}
+      description="SSH terminals and SFTP connections, on any page and while DevsPro is in the background. A connection the server or network drops is always noticed within about 90 seconds and offers Reconnect."
+    >
+      <Field
+        label="Disconnect when unused for"
+        inline
+        description="Typing and new output in a terminal, and any file action, count as use. A minute's notice comes first, with Stay connected."
+      >
+        <Select
+          aria-label="Disconnect when unused for"
+          options={IDLE_TIMEOUT_OPTIONS}
+          value={timeout.value || "0"}
+          onChange={timeout.set}
+        />
+      </Field>
     </Section>
   );
 }

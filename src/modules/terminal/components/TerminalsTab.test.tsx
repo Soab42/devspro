@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { ReactNode } from "react";
 import { ConfirmProvider } from "../../../app/ConfirmContext";
 import type { SshHost } from "../../ssh/api";
-import TerminalsTab, { type WorkspaceHandle } from "./TerminalsTab";
+import TerminalsTab, { endedMessage, type WorkspaceHandle } from "./TerminalsTab";
+import type { TerminalSession } from "../workspace";
 import { keptWorkspace } from "../workspaceStore";
 
 const invoke = vi.fn();
@@ -336,5 +337,18 @@ describe("pasting an image", () => {
       await pasteImage.get('{"ssh":"keyed"}')?.("/home/me/.cache/q.png");
     });
     expect(calls("sftp_connect")).toHaveLength(1);
+  });
+});
+
+describe("endedMessage", () => {
+  const hosts = [{ id: "h1", name: "web" }] as SshHost[];
+  const ended = (command: TerminalSession["command"], exitCode: number | null) =>
+    ({ id: "s", title: "s", command, exited: true, exitCode, cwd: null }) as TerminalSession;
+
+  it("tells a lost connection from a session that ended", () => {
+    expect(endedMessage(ended({ ssh: "h1" }, 255), hosts)).toBe("The connection to web was lost.");
+    expect(endedMessage(ended({ ssh: "h1" }, 0), hosts)).toBe("The session on web ended.");
+    expect(endedMessage(ended({ ssh: "gone" }, 255), hosts)).toBe("The connection to the server was lost.");
+    expect(endedMessage(ended("local", 0), hosts)).toBe("The shell exited.");
   });
 });

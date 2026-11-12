@@ -247,6 +247,7 @@ export default function SftpTab({
   layout,
   connecting = false,
   onConnect,
+  onReconnect,
   onAddHost,
 }: {
   sessions: SftpSessionInfo[];
@@ -255,6 +256,8 @@ export default function SftpTab({
   layout: PaneLayout;
   connecting?: boolean;
   onConnect?: (host: SshHost) => void;
+  /** Opens a lost connection again in the same tab. */
+  onReconnect?: (session: SftpSessionInfo) => void;
   onAddHost?: () => void;
 }) {
   const active = sessions.find((s) => s.id === activeId) ?? null;
@@ -265,6 +268,21 @@ export default function SftpTab({
 
   return (
     <Stack gap={5} className="sftp-tab">
+      {active?.dropped && (
+        <Callout
+          tone="danger"
+          title={`Disconnected from ${active.host.name}`}
+          actions={
+            onReconnect && (
+              <Button variant="primary" icon={Plug} loading={connecting} onClick={() => onReconnect(active)}>
+                Reconnect
+              </Button>
+            )
+          }
+        >
+          {active.dropped} Reconnecting opens the same folders again.
+        </Callout>
+      )}
       {active ? (
         <DualPaneBrowser
           key={active.id}

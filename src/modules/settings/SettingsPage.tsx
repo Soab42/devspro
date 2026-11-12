@@ -27,7 +27,7 @@ import {
 import BackupRestoreSection from "./components/BackupRestoreSection";
 import ModulesSection from "./components/ModulesSection";
 import PasswordSection from "./components/PasswordSection";
-import { AiAgentsSection, TerminalSection } from "./components/TerminalSection";
+import { AiAgentsSection, RemoteSessionsSection, TerminalSection } from "./components/TerminalSection";
 import UpdatesSection from "./components/UpdatesSection";
 
 export default function SettingsPage() {
@@ -153,6 +153,8 @@ export default function SettingsPage() {
         </Section>
 
         <TerminalSection />
+
+        <RemoteSessionsSection />
 
         <AiAgentsSection />
 
