@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { appHidden } from "../../../app/appVisibility";
 import { Icon, meterSeverity } from "../../../ui";
 import { Clock3, Cpu, HardDrive, MemoryStick, Server, Users, Wifi } from "../../../ui/icons";
 import { formatKb, formatRate, formatUptime } from "../../dashboard/utils";
@@ -29,7 +30,9 @@ export default function HostStatsBar({ session, sftpId }: { session: TerminalSes
     let stopped = false;
     let inFlight = false;
     const tick = async () => {
-      if (inFlight) return;
+      // Nobody is looking: skip, rather than keep the host (and its idle
+      // timeout) busy from a minimised window.
+      if (inFlight || appHidden()) return;
       inFlight = true;
       try {
         const sample = await termHostStats(source === "local" ? null : source);

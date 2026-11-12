@@ -50,6 +50,7 @@ import {
 } from "../workspace";
 import { createWorkspaceStore, keptWorkspace } from "../workspaceStore";
 import { useIdleReasons } from "../../ssh/idle";
+import { appHidden } from "../../../app/appVisibility";
 import HostStatsBar from "./HostStatsBar";
 import TerminalSidebar, { type RemoteBrowser } from "./TerminalSidebar";
 
@@ -564,7 +565,7 @@ export default function TerminalsTab({
     // waits out the I/O timeout, and asking again every 1.5 s piled them up.
     let inFlight = false;
     const tick = async () => {
-      if (document.hidden || inFlight) return;
+      if (appHidden() || inFlight) return;
       inFlight = true;
       try {
         const cwd = await termRemoteCwd(trackedSftp, trackedFocus).catch(() => null);
