@@ -278,55 +278,9 @@ fn shell_path() -> Option<String> {
 /// running is found without restarting it. None when neither can be read.
 #[cfg(windows)]
 fn shell_path() -> Option<String> {
-    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-    let machine = registry_string(
-        HKEY_LOCAL_MACHINE,
-        r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
-        "Path",
-    );
-    let user = registry_string(HKEY_CURRENT_USER, "Environment", "Path");
-    let parts: Vec<String> = [machine, user].into_iter().flatten().filter(|p| !p.is_empty()).collect();
-    (!parts.is_empty()).then(|| parts.join(";"))
+    crate::modules::tools::registry_path()
 }
 
-/// A string value from the registry, with `%VARIABLES%` already expanded
-/// (RegGetValueW does that for REG_EXPAND_SZ unless told not to).
-#[cfg(windows)]
-fn registry_string(root: windows_sys::Win32::System::Registry::HKEY, subkey: &str, value: &str) -> Option<String> {
-    use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
-    use windows_sys::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
-    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    let (subkey, value) = (wide(subkey), wide(value));
-    let mut buf: Vec<u16> = vec![0; 2048];
-    loop {
-        let mut size = (buf.len() * 2) as u32;
-        // SAFETY: both names are NUL-terminated and `size` is the buffer's
-        // length in bytes.
-        let status = unsafe {
-            RegGetValueW(
-                root,
-                subkey.as_ptr(),
-                value.as_ptr(),
-                RRF_RT_REG_SZ,
-                std::ptr::null_mut(),
-                buf.as_mut_ptr().cast(),
-                &mut size,
-            )
-        };
-        match status {
-            ERROR_SUCCESS => {
-                let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-                return Some(String::from_utf16_lossy(&buf[..len]));
-            }
-            // Expansion can need more room than the size reported; grow and retry.
-            ERROR_MORE_DATA if buf.len() < 1 << 20 => {
-                let wanted = (size as usize / 2).max(buf.len() * 2);
-                buf.resize(wanted, 0);
-            }
-            _ => return None,
-        }
-    }
-}
 
 /// Directories that commonly hold user-installed CLIs and are worth checking
 /// even when the shell's profile doesn't add them.

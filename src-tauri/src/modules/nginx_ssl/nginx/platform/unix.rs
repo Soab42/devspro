@@ -10,6 +10,12 @@ use crate::elevate::Operation;
 
 use super::{MARKER_BEGIN, MARKER_END};
 
+/// On Linux and macOS nothing but the system's service manager runs nginx, whatever
+/// installed it.
+pub fn bundle_of(_binary_path: &str) -> Option<&'static str> {
+    None
+}
+
 pub fn find_binary() -> Option<String> {
     const CANDIDATES: &[&str] = &[
         "/usr/sbin/nginx",

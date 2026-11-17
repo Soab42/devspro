@@ -158,6 +158,8 @@ pub fn run() {
             auth::auth_logout,
             nginx::nginx_ssl_detect_nginx,
             nginx::nginx_ssl_install_nginx,
+            nginx::nginx_ssl_start_nginx,
+            nginx::nginx_ssl_stop_nginx,
             apache::nginx_ssl_detect_apache,
             apache::nginx_ssl_install_apache,
             web_server::nginx_ssl_get_web_server,
@@ -457,6 +459,7 @@ pub fn run() {
                     ssh::pty::kill_all(&app_handle.state::<ssh::SshState>());
                     remote_desktop::vnc::kill_all(&app_handle.state::<remote_desktop::RemoteDesktopState>());
                     mailcatcher::on_exit(app_handle);
+                    nginx::on_exit(app_handle);
                 }
                 // A popped-out terminal window owns its shells; closing the
                 // window is closing those terminals.

@@ -9,6 +9,9 @@ export type BinarySource = "running" | "saved" | "search";
 
 export interface NginxDetection {
   found: boolean;
+  /** The bundle that starts and stops it (Laragon, XAMPP, WampServer), on Windows. Null
+   *  when DevsPro does, which is always so on Linux. */
+  managed_by: string | null;
   binary_path: string | null;
   version: string | null;
   config_path: string | null;
@@ -105,6 +108,9 @@ export interface PhpFpmVersion {
 
 export const detectNginx = () => invoke<NginxDetection>("nginx_ssl_detect_nginx");
 export const installNginx = () => invoke<string>("nginx_ssl_install_nginx");
+/** DevsPro's own process on Windows (stopped again when DevsPro quits); systemd on Linux. */
+export const startNginx = () => invoke<string>("nginx_ssl_start_nginx");
+export const stopNginx = () => invoke<string>("nginx_ssl_stop_nginx");
 export const detectApache = () => invoke<ApacheDetection>("nginx_ssl_detect_apache");
 export const installApache = () => invoke<string>("nginx_ssl_install_apache");
 

@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useConfirm } from "../../../app/ConfirmContext";
+import { isWindows } from "../../../app/platform";
 import { Button, Callout, Mono, Section, Stack, StatusPill } from "../../../ui";
-import { Check, Download, RefreshCw, RotateCw, Server, X } from "../../../ui/icons";
+import { Check, Download, Play, RefreshCw, RotateCw, Server, Square, X } from "../../../ui/icons";
 import type { Resource } from "../../../ui";
 import { BinarySource, forgetServerPath, reloadServer, setWebServer, WebServer } from "../api";
 
@@ -15,7 +16,11 @@ interface Detection {
   package_manager: string | null;
   /** Whether its pid file names a live process of this server. */
   running: boolean;
+  /** The bundle that starts and stops it, when one does (nginx on Windows). */
+  managed_by?: string | null;
 }
+
+type Busy = "install" | "switch" | "reload" | "start" | "stop";
 
 /** How the binary path was found, as the tab words it. */
 const SOURCE_TEXT: Record<BinarySource, string> = {
@@ -34,6 +39,7 @@ export default function WebServerTab<T extends Detection>({
   label,
   detection,
   install,
+  control,
   notFoundHint,
   active,
   onSwitched,
@@ -42,6 +48,8 @@ export default function WebServerTab<T extends Detection>({
   label: string;
   detection: Resource<T>;
   install: () => Promise<string>;
+  /** Start and Stop, for a server DevsPro runs. Left to its bundle when it came with one. */
+  control?: { start: () => Promise<string>; stop: () => Promise<string> };
   /** Shown when it isn't installed and there is no package manager to install it with. */
   notFoundHint: string;
   /** The server sites are written for now; `null` while it loads. */
@@ -49,7 +57,7 @@ export default function WebServerTab<T extends Detection>({
   onSwitched: () => void;
 }) {
   const confirmAction = useConfirm();
-  const [busy, setBusy] = useState<"install" | "switch" | "reload" | null>(null);
+  const [busy, setBusy] = useState<Busy | null>(null);
   // Success and failure stay separate states with distinct tones, so a failed
   // install never reads like a successful one.
   const [message, setMessage] = useState<string | null>(null);
@@ -57,8 +65,9 @@ export default function WebServerTab<T extends Detection>({
 
   const data = detection.data;
   const isActive = active === server;
+  const canControl = Boolean(control && data?.found && !data.managed_by);
 
-  async function run(kind: "install" | "switch" | "reload", action: () => Promise<string>) {
+  async function run(kind: Busy, action: () => Promise<string>) {
     setBusy(kind);
     setMessage(null);
     setError(null);
@@ -79,6 +88,24 @@ export default function WebServerTab<T extends Detection>({
   async function handleReload() {
     await run("reload", () => reloadServer(server));
     await detection.refresh();
+  }
+
+  /** Busy until the status has been read again, so "stopped" never shows beside "running". */
+  async function handleStartStop(kind: "start" | "stop") {
+    if (!control) return;
+    setBusy(kind);
+    setMessage(null);
+    setError(null);
+    try {
+      const said = await (kind === "start" ? control.start : control.stop)();
+      await detection.refresh();
+      setMessage(said);
+    } catch (e) {
+      await detection.refresh();
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
   }
 
   async function handleForget() {
@@ -119,6 +146,16 @@ export default function WebServerTab<T extends Detection>({
       }
       actions={
         <>
+          {canControl && !data?.running && (
+            <Button variant="secondary" icon={Play} loading={busy === "start"} disabled={busy !== null} onClick={() => void handleStartStop("start")}>
+              Start
+            </Button>
+          )}
+          {canControl && data?.running && (
+            <Button variant="secondary" icon={Square} loading={busy === "stop"} disabled={busy !== null} onClick={() => void handleStartStop("stop")}>
+              Stop
+            </Button>
+          )}
           {data?.found && (
             <Button variant="secondary" icon={RotateCw} loading={busy === "reload"} onClick={handleReload}>
               Reload
@@ -138,6 +175,13 @@ export default function WebServerTab<T extends Detection>({
               {data.config_path ?? "unknown"}
             </Mono>
           </p>
+        )}
+
+        {data?.found && data.managed_by && (
+          <p className="u-muted">{`This ${label} came with ${data.managed_by}, so start and stop it from ${data.managed_by}.`}</p>
+        )}
+        {canControl && isWindows && (
+          <p className="u-muted">{`DevsPro runs ${label} itself and stops it when DevsPro quits.`}</p>
         )}
 
         {data?.found && data.binary_path && (
@@ -186,7 +230,9 @@ export default function WebServerTab<T extends Detection>({
           </div>
         )}
 
-        {busy === "reload" && <p className="u-muted nginx-hint">Waiting for your admin password…</p>}
+        {(busy === "reload" || (!isWindows && (busy === "start" || busy === "stop"))) && (
+          <p className="u-muted nginx-hint">Waiting for your admin password…</p>
+        )}
         {message && <Callout tone="success">{message}</Callout>}
         {error && <Callout tone="danger">{error}</Callout>}
       </Stack>

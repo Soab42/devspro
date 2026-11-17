@@ -32,6 +32,9 @@ pub struct NginxDetection {
     pub running: bool,
     /// How `binary_path` was found — see `locate`. Filled in by the caller.
     pub source: Option<super::locate::Source>,
+    /// The bundle that starts and stops it (Laragon, XAMPP, WampServer), on Windows.
+    /// `None` when DevsPro does, which is always the case on Linux.
+    pub managed_by: Option<String>,
 }
 
 /// Every place nginx is usually installed on this OS. `locate` tries the running
@@ -60,12 +63,14 @@ pub fn detect_with(binary_path: Option<String>) -> NginxDetection {
     let running = pid_file
         .as_deref()
         .is_some_and(|f| super::locate::pid_is_live(std::path::Path::new(f), super::web_server::WebServer::Nginx));
+    let managed_by = binary_path.as_deref().and_then(platform::bundle_of).map(String::from);
     NginxDetection {
         found: binary_path.is_some(),
         binary_path,
         version,
         config_path,
         package_manager: platform::package_manager(),
+        managed_by,
         pid_file,
         running,
         source: None,
@@ -136,6 +141,89 @@ pub fn test_and_reload_ops(binary_path: &str) -> Vec<crate::elevate::Operation> 
 #[tauri::command(async)]
 pub fn nginx_ssl_detect_nginx(db: tauri::State<crate::db::Db>) -> NginxDetection {
     super::locate::detect_nginx(&db)
+}
+
+/// Starts nginx: as DevsPro's own process on Windows, through systemd elsewhere.
+#[tauri::command(async)]
+pub fn nginx_ssl_start_nginx(app: tauri::AppHandle, db: tauri::State<crate::db::Db>) -> Result<String, String> {
+    let nginx = controllable(&db)?;
+    if nginx.running {
+        return Ok("nginx is already running".to_string());
+    }
+    #[cfg(windows)]
+    {
+        let _ = app;
+        platform::start(nginx.binary_path.as_deref().unwrap_or_default())
+            .map_err(|e| super::port_conflict::explain(&e, super::web_server::WebServer::Nginx))
+    }
+    #[cfg(not(windows))]
+    service_control(&app, "start")
+}
+
+/// Stops nginx: `nginx -s stop` on Windows, through systemd elsewhere.
+#[tauri::command(async)]
+pub fn nginx_ssl_stop_nginx(app: tauri::AppHandle, db: tauri::State<crate::db::Db>) -> Result<String, String> {
+    let nginx = controllable(&db)?;
+    #[cfg(windows)]
+    {
+        let _ = app;
+        if !nginx.running {
+            return Ok("nginx isn't running".to_string());
+        }
+        platform::stop(nginx.binary_path.as_deref().unwrap_or_default())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = nginx;
+        service_control(&app, "stop")
+    }
+}
+
+/// The detected nginx, when DevsPro is the one to start and stop it.
+fn controllable(db: &crate::db::Db) -> Result<NginxDetection, String> {
+    let nginx = super::locate::detect_nginx(db);
+    if !nginx.found {
+        return Err("nginx isn't installed".to_string());
+    }
+    if let Some(bundle) = &nginx.managed_by {
+        return Err(format!("this nginx came with {bundle}, so start and stop it from {bundle}"));
+    }
+    Ok(nginx)
+}
+
+/// `systemctl start|stop nginx`, through the elevated helper.
+#[cfg(not(windows))]
+fn service_control(app: &tauri::AppHandle, action: &str) -> Result<String, String> {
+    let manifest = crate::elevate::OperationManifest {
+        allowed_write_prefix: String::new(),
+        operations: vec![crate::elevate::Operation::ServiceControl {
+            action: action.to_string(),
+            unit: "nginx".to_string(),
+        }],
+    };
+    match crate::elevate::run(app, manifest)?.first() {
+        Some(r) if r.success => Ok(r.message.clone()),
+        Some(r) => Err(r.message.clone()),
+        None => Err("helper returned no results".to_string()),
+    }
+}
+
+/// On quitting, stops the nginx DevsPro starts and stops itself on Windows. A bundle's
+/// nginx is left to the bundle, and on Linux nginx is a system service that outlives
+/// DevsPro on purpose.
+pub fn on_exit(app: &tauri::AppHandle) {
+    #[cfg(windows)]
+    {
+        use tauri::Manager;
+        let db = app.state::<crate::db::Db>();
+        if let Ok(nginx) = controllable(&db) {
+            if nginx.running {
+                let _ = platform::stop(nginx.binary_path.as_deref().unwrap_or_default());
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = app;
 }
 
 #[tauri::command(async)]

@@ -11,6 +11,8 @@ import {
   installApache,
   installNginx,
   listSites,
+  startNginx,
+  stopNginx,
   WebServer,
 } from "../api";
 import SitesTab from "./SitesTab";
@@ -95,6 +97,7 @@ export default function Dashboard() {
           label="Nginx"
           detection={nginx}
           install={installNginx}
+          control={{ start: startNginx, stop: stopNginx }}
           notFoundHint={NGINX_NOT_FOUND_HINT}
           active={webServer.data}
           onSwitched={handleSwitched}

@@ -42,6 +42,15 @@ pub fn program(tool: &str) -> Option<String> {
     platform::program(tool)
 }
 
+/// The PATH a terminal opened now would get on Windows: the machine PATH then the user's,
+/// read fresh from the registry. An installer (winget, an MSI) writes its folder there,
+/// and this process — started before the install — never sees it in its own PATH, so a
+/// lookup through that alone says the tool is missing until DevsPro restarts.
+#[cfg(windows)]
+pub fn registry_path() -> Option<String> {
+    platform::registry_path()
+}
+
 /// `Command::new(program)`, except that on Windows the child never opens a console window.
 ///
 /// The release build is a GUI-subsystem app there, so it has no console of its own, and
@@ -93,11 +102,14 @@ mod platform {
     const DEFAULT_PATHEXT: &str = ".COM;.EXE;.BAT;.CMD";
 
     pub fn find(tool: &str) -> Option<String> {
-        let output = Command::new("where")
-            .arg(tool)
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .ok()?;
+        let mut command = Command::new("where");
+        command.arg(tool).creation_flags(CREATE_NO_WINDOW);
+        // `where` searches the PATH it is given: the registry's, so something installed
+        // since DevsPro started is found, then this process's own, which may hold more.
+        if let Some(path) = search_path() {
+            command.env("PATH", path);
+        }
+        let output = command.output().ok()?;
         if !output.status.success() {
             return None;
         }
@@ -107,6 +119,66 @@ mod platform {
 
     pub fn program(tool: &str) -> Option<String> {
         find(tool)
+    }
+
+    /// The registry PATH followed by this process's own.
+    fn search_path() -> Option<String> {
+        let fresh = registry_path();
+        let own = std::env::var("PATH").ok().filter(|p| !p.is_empty());
+        match (fresh, own) {
+            (Some(fresh), Some(own)) => Some(format!("{fresh};{own}")),
+            (fresh, own) => fresh.or(own),
+        }
+    }
+
+    pub fn registry_path() -> Option<String> {
+        use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+        let machine = registry_string(
+            HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+            "Path",
+        );
+        let user = registry_string(HKEY_CURRENT_USER, "Environment", "Path");
+        let parts: Vec<String> = [machine, user].into_iter().flatten().filter(|p| !p.is_empty()).collect();
+        (!parts.is_empty()).then(|| parts.join(";"))
+    }
+
+    /// A string value from the registry, with `%VARIABLES%` already expanded
+    /// (RegGetValueW does that for REG_EXPAND_SZ unless told not to).
+    fn registry_string(root: windows_sys::Win32::System::Registry::HKEY, subkey: &str, value: &str) -> Option<String> {
+        use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
+        use windows_sys::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
+        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        let (subkey, value) = (wide(subkey), wide(value));
+        let mut buf: Vec<u16> = vec![0; 2048];
+        loop {
+            let mut size = (buf.len() * 2) as u32;
+            // SAFETY: both names are NUL-terminated and `size` is the buffer's
+            // length in bytes.
+            let status = unsafe {
+                RegGetValueW(
+                    root,
+                    subkey.as_ptr(),
+                    value.as_ptr(),
+                    RRF_RT_REG_SZ,
+                    std::ptr::null_mut(),
+                    buf.as_mut_ptr().cast(),
+                    &mut size,
+                )
+            };
+            match status {
+                ERROR_SUCCESS => {
+                    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+                    return Some(String::from_utf16_lossy(&buf[..len]));
+                }
+                // Expansion can need more room than the size reported; grow and retry.
+                ERROR_MORE_DATA if buf.len() < 1 << 20 => {
+                    let wanted = (size as usize / 2).max(buf.len() * 2);
+                    buf.resize(wanted, 0);
+                }
+                _ => return None,
+            }
+        }
     }
 
     fn pathext() -> Vec<String> {
@@ -139,6 +211,27 @@ mod platform {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// What an install since DevsPro started looks like: the tool's folder is on the
+        /// registry PATH but not this process's. Run with `--ignored`, `DEVSPRO_FIND_E2E`
+        /// naming such a tool and PATH cut down to leave its folder out.
+        #[test]
+        #[ignore]
+        fn a_tool_only_the_registry_path_has_is_found() {
+            let Ok(tool) = std::env::var("DEVSPRO_FIND_E2E") else {
+                return;
+            };
+            let own = std::env::var("PATH").unwrap_or_default();
+            let found = find(&tool).unwrap_or_else(|| panic!("{tool} not found"));
+            let folder = Path::new(&found).parent().unwrap().to_string_lossy().to_ascii_lowercase();
+            assert!(!own.to_ascii_lowercase().contains(&folder), "{folder} is on this process's PATH: {own}");
+        }
+
+        #[test]
+        fn the_registry_path_holds_system32() {
+            let path = registry_path().expect("PATH in the registry");
+            assert!(path.to_ascii_lowercase().contains(r"\system32"), "{path}");
+        }
 
         fn pathext() -> Vec<String> {
             DEFAULT_PATHEXT.split(';').map(str::to_string).collect()
