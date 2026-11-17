@@ -16,6 +16,8 @@ const agent = (over: Partial<AgentStatus> = {}): AgentStatus => ({
   custom: false,
   launch: ["claude"],
   install_shell: ["sh", "-c"],
+  install_run: null,
+  needs_node: false,
   ...over,
 });
 

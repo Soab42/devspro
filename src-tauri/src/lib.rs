@@ -331,6 +331,8 @@ pub fn run() {
             redis::redis_laravel_queues,
             redis::redis_peek_job,
             ai::ai_agents_list,
+            ai::ai_npm_available,
+            ai::ai_install_node,
             ai::ai_custom_agent_save,
             ai::ai_custom_agent_delete,
             apps::apps_list,

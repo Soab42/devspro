@@ -172,6 +172,11 @@ pub fn install_nvm(node_version: Option<&str>) -> Result<String, String> {
     let nvm_dir = home.join(".nvm");
     let mut messages = Vec::new();
 
+    // `node_version` goes into a shell line below: only a release number or "lts".
+    if let Some(v) = node_version.filter(|v| !is_node_version(v)) {
+        return Err(format!("{v:?} isn't a Node version"));
+    }
+
     if nvm_dir.join("nvm.sh").exists() {
         messages.push("nvm is already installed".to_string());
     } else {
@@ -185,32 +190,122 @@ pub fn install_nvm(node_version: Option<&str>) -> Result<String, String> {
         messages.push(format!("cloned nvm into {}", nvm_dir.display()));
     }
 
+    // Like nvm's own installer: without these lines no new terminal has node or
+    // npm, so neither has anything installed through npm.
+    for added in add_nvm_to_profiles(&home) {
+        messages.push(format!("added nvm to {added}"));
+    }
+
     match node_version {
         Some(version) => {
+            // "lts" is the newest long-term-support release, in nvm's own words.
+            let (install, alias) = if version == "lts" { ("--lts", "'lts/*'") } else { (version, version) };
             let script = format!(
-                "export NVM_DIR=\"{}\"; . \"$NVM_DIR/nvm.sh\"; nvm install {version} && nvm alias default {version}",
+                "export NVM_DIR=\"{}\"; . \"$NVM_DIR/nvm.sh\"; nvm install {install} && nvm alias default {alias}",
                 nvm_dir.display()
             );
             let output = Command::new("bash")
                 .args(["-c", &script])
                 .output()
                 .map_err(|e| format!("failed to run nvm install: {e}"))?;
+            let label = if version == "lts" { "LTS" } else { version };
             if output.status.success() {
-                messages.push(format!("installed Node {version} via nvm and set it as default"));
+                messages.push(format!("installed Node {label} via nvm and set it as default"));
             } else {
                 let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
-                messages.push(format!("nvm is set up, but installing Node {version} failed: {err}"));
+                messages.push(format!("nvm is set up, but installing Node {label} failed: {err}"));
             }
         }
-        None => messages.push("open a new terminal (or run `source ~/.nvm/nvm.sh`) to start using it".to_string()),
+        None => messages.push("open a new terminal to start using it".to_string()),
     }
 
     Ok(messages.join(" — "))
 }
 
+/// A Node release `nvm install` may be handed: digits and dots, or "lts".
+fn is_node_version(v: &str) -> bool {
+    v == "lts" || (!v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.'))
+}
+
+/// The lines nvm's own installer appends to a shell profile.
+const NVM_PROFILE_LINES: &str = r#"
+export NVM_DIR="$HOME/.nvm"
+[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm
+[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"  # This loads nvm bash_completion
+"#;
+
+/// Appends nvm's loader to ~/.bashrc, and to ~/.zshrc when there is one,
+/// unless the file already loads nvm. Returns the files it changed.
+fn add_nvm_to_profiles(home: &std::path::Path) -> Vec<String> {
+    let mut changed = Vec::new();
+    for (name, create) in [(".bashrc", true), (".zshrc", false)] {
+        let path = home.join(name);
+        if !path.exists() && !create {
+            continue;
+        }
+        let current = std::fs::read_to_string(&path).unwrap_or_default();
+        if profile_loads_nvm(&current) {
+            continue;
+        }
+        let separator = if current.is_empty() || current.ends_with('\n') { "" } else { "\n" };
+        let appended = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, format!("{separator}{NVM_PROFILE_LINES}").as_bytes()));
+        if appended.is_ok() {
+            changed.push(format!("~/{name}"));
+        }
+    }
+    changed
+}
+
+/// Whether a profile already loads nvm, by these lines or the user's own.
+fn profile_loads_nvm(profile: &str) -> bool {
+    profile.lines().any(|l| !l.trim_start().starts_with('#') && l.contains("nvm.sh"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_release_number_or_lts_reaches_nvm() {
+        for ok in ["lts", "22", "20.11.1"] {
+            assert!(is_node_version(ok), "{ok}");
+        }
+        for bad in ["", "22; rm -rf ~", "lts/*", "node", "$(id)"] {
+            assert!(!is_node_version(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn nvm_is_added_to_bashrc_once_and_to_zshrc_only_if_it_exists() {
+        let home = std::env::temp_dir().join(format!("devspro-nvm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join(".bashrc"), "alias ll='ls -l'").unwrap();
+
+        assert_eq!(add_nvm_to_profiles(&home), ["~/.bashrc"]);
+        let bashrc = std::fs::read_to_string(home.join(".bashrc")).unwrap();
+        assert!(bashrc.starts_with("alias ll='ls -l'\n"), "{bashrc}");
+        assert!(bashrc.contains(r#"\. "$NVM_DIR/nvm.sh""#), "{bashrc}");
+        assert!(!home.join(".zshrc").exists());
+
+        // Again: already there, nothing added.
+        assert!(add_nvm_to_profiles(&home).is_empty());
+        assert_eq!(std::fs::read_to_string(home.join(".bashrc")).unwrap(), bashrc);
+
+        std::fs::write(home.join(".zshrc"), "").unwrap();
+        assert_eq!(add_nvm_to_profiles(&home), ["~/.zshrc"]);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_commented_out_nvm_line_does_not_count() {
+        assert!(!profile_loads_nvm("# . ~/.nvm/nvm.sh"));
+        assert!(profile_loads_nvm("source ~/.nvm/nvm.sh"));
+    }
 
     /// Pins every apt package name and its order.
     ///

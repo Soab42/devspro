@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useConfirm } from "../../../app/ConfirmContext";
 import { useModule } from "../../../app/ModuleRegistry";
+import { isWindows } from "../../../app/platform";
 import {
   Button,
   Callout,
@@ -26,7 +27,7 @@ import {
 } from "../../../ui";
 import { Icon } from "../../../ui/Icon";
 import { Bot, Download, ExternalLink, FolderOpen, Pencil, Plus, RefreshCw, Sparkles, Trash2, X } from "../../../ui/icons";
-import { AgentStatus, deleteCustomAgent, listAgents } from "../api";
+import { AgentStatus, deleteCustomAgent, installNode, listAgents, npmAvailable } from "../api";
 import CustomAgentForm from "../components/CustomAgentForm";
 import { aiDefaultFolder } from "../../settings/api";
 import {
@@ -80,6 +81,8 @@ export default function AiPage() {
   const { sessions, view } = useAiSessions();
   const setView = setAgentView;
   const [error, setError] = useState<string | null>(null);
+  // The agent whose Install is waiting on Node.js being installed first.
+  const [preparing, setPreparing] = useState<string | null>(null);
   const [form, setForm] = useState<{ agent?: AgentStatus } | null>(null);
 
   const [project, setProject] = useState<string | null>(() => readJson<string | null>(PROJECT_KEY, null));
@@ -139,13 +142,42 @@ export default function AiPage() {
     });
   }
 
-  function install(agent: AgentStatus) {
+  /**
+   * Runs the agent's installer in a terminal. One that installs through npm
+   * first makes sure npm is there, offering to install Node.js when it isn't
+   * and carrying on once it is.
+   */
+  async function install(agent: AgentStatus) {
     if (!agent.install) return;
+    if (agent.needs_node && !(await npmAvailable().catch(() => false))) {
+      const ok = await confirmAction(
+        `npm is required to install ${agent.name}, and it comes with Node.js, which isn't on this computer. ` +
+          (isWindows
+            ? "Node.js LTS will be installed with winget, which asks for administrator approval."
+            : "Node.js LTS will be installed with nvm in your home folder, with no password."),
+        { title: "Install Node.js first?", confirmLabel: "Install Node.js" },
+      );
+      if (!ok) return;
+      setPreparing(agent.id);
+      setError(null);
+      try {
+        await installNode();
+      } catch (e) {
+        setError(`Node.js couldn't be installed, so ${agent.name} wasn't either: ${e instanceof Error ? e.message : String(e)}`);
+        return;
+      } finally {
+        setPreparing(null);
+      }
+      if (!(await npmAvailable().catch(() => false))) {
+        setError(`Node.js was installed, but npm still isn't found. Restart DevsPro, then install ${agent.name} again.`);
+        return;
+      }
+    }
     startSession({
       id: `ai-${crypto.randomUUID()}`,
       agentId: agent.id,
       title: `Install ${agent.name}`,
-      command: installCommand(agent.install_shell, agent.install),
+      command: installCommand(agent.install_shell, agent.install_run ?? agent.install),
       kind: "install",
       exited: false,
     });
@@ -282,7 +314,9 @@ export default function AiPage() {
                           key={a.id}
                           agent={a}
                           onLaunch={() => void launch(a)}
-                          onInstall={() => install(a)}
+                          onInstall={() => void install(a)}
+                          installing={preparing === a.id}
+                          installDisabled={preparing !== null}
                           onEdit={() => setForm({ agent: a })}
                           onRemove={() => void removeCustom(a)}
                         />
@@ -297,7 +331,9 @@ export default function AiPage() {
                             key={a.id}
                             agent={a}
                             onLaunch={() => void launch(a)}
-                            onInstall={() => install(a)}
+                            onInstall={() => void install(a)}
+                          installing={preparing === a.id}
+                          installDisabled={preparing !== null}
                             onEdit={() => setForm({ agent: a })}
                             onRemove={() => void removeCustom(a)}
                           />
@@ -345,12 +381,18 @@ function AgentCard({
   agent,
   onLaunch,
   onInstall,
+  installing = false,
+  installDisabled = false,
   onEdit,
   onRemove,
 }: {
   agent: AgentStatus;
   onLaunch: () => void;
   onInstall: () => void;
+  /** Node.js is being installed for it first. */
+  installing?: boolean;
+  /** Another agent's Node.js install is running. */
+  installDisabled?: boolean;
   onEdit: () => void;
   onRemove: () => void;
 }) {
@@ -382,7 +424,14 @@ function AgentCard({
             Launch
           </Button>
         ) : agent.install ? (
-          <Button icon={Download} variant="primary" size="sm" onClick={onInstall}>
+          <Button
+            icon={Download}
+            variant="primary"
+            size="sm"
+            loading={installing}
+            disabled={installDisabled && !installing}
+            onClick={onInstall}
+          >
             Install
           </Button>
         ) : (

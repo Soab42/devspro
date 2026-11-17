@@ -530,23 +530,7 @@ pub fn apps_install_batch(app: tauri::AppHandle, selections: Vec<InstallSelectio
     if !managed_packages.is_empty() {
         managed_packages.sort();
         managed_packages.dedup();
-        let manager = crate::modules::nginx_ssl::nginx::package_manager()
-            .unwrap_or_else(|| platform::package_manager_label().to_string());
-        let manifest = crate::elevate::OperationManifest {
-            allowed_write_prefix: String::new(),
-            operations: vec![crate::elevate::Operation::InstallPackage {
-                manager,
-                packages: managed_packages,
-                pinned: pinned.clone(),
-            }],
-        };
-        let (success, message) = match crate::elevate::run(&app, manifest) {
-            Ok(results) => match results.first() {
-                Some(r) => (r.success, r.message.clone()),
-                None => (false, "helper returned no result".to_string()),
-            },
-            Err(e) => (false, e),
-        };
+        let (success, message) = run_package_manager(&app, managed_packages, pinned.clone());
         for id in managed_ids {
             let wrong_version = if success { pinned_install_mismatch(&id, &pinned) } else { None };
             outcomes.push(match wrong_version {
@@ -557,6 +541,46 @@ pub fn apps_install_batch(app: tauri::AppHandle, selections: Vec<InstallSelectio
     }
 
     outcomes
+}
+
+/// Installs `packages` with this OS's package manager, through the elevated
+/// helper: one admin prompt for all of them. (success, the manager's message).
+fn run_package_manager(
+    app: &tauri::AppHandle,
+    packages: Vec<String>,
+    pinned: std::collections::BTreeMap<String, String>,
+) -> (bool, String) {
+    let manager = crate::modules::nginx_ssl::nginx::package_manager()
+        .unwrap_or_else(|| platform::package_manager_label().to_string());
+    let manifest = crate::elevate::OperationManifest {
+        allowed_write_prefix: String::new(),
+        operations: vec![crate::elevate::Operation::InstallPackage { manager, packages, pinned }],
+    };
+    match crate::elevate::run(app, manifest) {
+        Ok(results) => match results.first() {
+            Some(r) => (r.success, r.message.clone()),
+            None => (false, "helper returned no result".to_string()),
+        },
+        Err(e) => (false, e),
+    }
+}
+
+/// Node.js LTS, for the AI agents that install through npm. On Windows winget's
+/// LTS package (one administrator prompt); elsewhere nvm in the user's home, no
+/// password, loaded from their shell profile so new terminals have `npm`.
+pub fn install_node_lts(app: &tauri::AppHandle) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        match run_package_manager(app, vec!["OpenJS.NodeJS.LTS".to_string()], Default::default()) {
+            (true, message) => Ok(message),
+            (false, message) => Err(message),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        platform::install_nvm(Some("lts"))
+    }
 }
 
 /// After a pinned install reports success, what's actually installed is asked

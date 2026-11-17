@@ -36,9 +36,14 @@ struct AgentDefinition {
     description: &'static str,
     /// The command to run; also what is looked for on the PATH.
     command: &'static str,
-    /// A shell script that installs it, run in the user's login shell. None
-    /// when the vendor has no one-liner worth trusting from here.
+    /// A shell script that installs it on Linux and macOS, run in the user's
+    /// login shell. The vendor's own installer where there is one, so npm (and
+    /// Node) isn't needed. None when the vendor has no one-liner worth trusting.
+    #[cfg_attr(windows, allow(dead_code))]
     install: Option<&'static str>,
+    /// The PowerShell equivalent on Windows. None where the vendor's installer
+    /// is a `curl | bash` script with no Windows counterpart.
+    install_windows: Option<&'static str>,
     homepage: Option<&'static str>,
 }
 
@@ -50,7 +55,8 @@ fn catalog() -> Vec<AgentDefinition> {
             vendor: "Anthropic",
             description: "Anthropic's agentic coding tool. Reads and edits the project, runs commands and tests, and works through tasks from the terminal.",
             command: "claude",
-            install: Some("npm install -g @anthropic-ai/claude-code"),
+            install: Some("curl -fsSL https://claude.ai/install.sh | bash"),
+            install_windows: Some("irm https://claude.ai/install.ps1 | iex"),
             homepage: Some("https://docs.claude.com/en/docs/claude-code"),
         },
         AgentDefinition {
@@ -59,7 +65,8 @@ fn catalog() -> Vec<AgentDefinition> {
             vendor: "OpenAI",
             description: "OpenAI's coding agent for the terminal, with sandboxed command execution and approval modes.",
             command: "codex",
-            install: Some("npm install -g @openai/codex"),
+            install: Some("curl -fsSL https://chatgpt.com/codex/install.sh | sh"),
+            install_windows: Some("npm install -g @openai/codex"),
             homepage: Some("https://github.com/openai/codex"),
         },
         AgentDefinition {
@@ -69,6 +76,7 @@ fn catalog() -> Vec<AgentDefinition> {
             description: "Google's open-source agent that brings Gemini into the terminal, with a large context window and built-in tools.",
             command: "gemini",
             install: Some("npm install -g @google/gemini-cli"),
+            install_windows: Some("npm install -g @google/gemini-cli"),
             homepage: Some("https://github.com/google-gemini/gemini-cli"),
         },
         AgentDefinition {
@@ -77,7 +85,8 @@ fn catalog() -> Vec<AgentDefinition> {
             vendor: "SST",
             description: "Open-source terminal coding agent with a TUI; works with many model providers, including local ones.",
             command: "opencode",
-            install: Some("npm install -g opencode-ai"),
+            install: Some("curl -fsSL https://opencode.ai/install | bash"),
+            install_windows: Some("npm install -g opencode-ai"),
             homepage: Some("https://opencode.ai"),
         },
         AgentDefinition {
@@ -86,7 +95,8 @@ fn catalog() -> Vec<AgentDefinition> {
             vendor: "GitHub",
             description: "GitHub Copilot's agent for the terminal, signed in with your GitHub account.",
             command: "copilot",
-            install: Some("npm install -g @github/copilot"),
+            install: Some("curl -fsSL https://gh.io/copilot-install | bash"),
+            install_windows: Some("npm install -g @github/copilot"),
             homepage: Some("https://github.com/github/copilot-cli"),
         },
         AgentDefinition {
@@ -96,6 +106,7 @@ fn catalog() -> Vec<AgentDefinition> {
             description: "Pair programming in the terminal that commits as it goes; works with most model providers.",
             command: "aider",
             install: Some("python3 -m pip install --user aider-install && aider-install"),
+            install_windows: Some("irm https://aider.chat/install.ps1 | iex"),
             homepage: Some("https://aider.chat"),
         },
         AgentDefinition {
@@ -104,7 +115,8 @@ fn catalog() -> Vec<AgentDefinition> {
             vendor: "Alibaba",
             description: "A coding agent for the terminal built around the Qwen models.",
             command: "qwen",
-            install: Some("npm install -g @qwen-code/qwen-code"),
+            install: Some("curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash"),
+            install_windows: Some("irm https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1 | iex"),
             homepage: Some("https://github.com/QwenLM/qwen-code"),
         },
         AgentDefinition {
@@ -113,7 +125,8 @@ fn catalog() -> Vec<AgentDefinition> {
             vendor: "Sourcegraph",
             description: "Sourcegraph's agentic coding tool for the terminal.",
             command: "amp",
-            install: Some("npm install -g @sourcegraph/amp"),
+            install: Some("curl -fsSL https://ampcode.com/install.sh | bash"),
+            install_windows: Some("npm install -g @ampcode/cli"),
             homepage: Some("https://ampcode.com"),
         },
         AgentDefinition {
@@ -123,6 +136,7 @@ fn catalog() -> Vec<AgentDefinition> {
             description: "Cursor's agent outside the editor, driven from the terminal.",
             command: "cursor-agent",
             install: Some("curl -fsS https://cursor.com/install | bash"),
+            install_windows: None,
             homepage: Some("https://cursor.com/cli"),
         },
         AgentDefinition {
@@ -132,6 +146,7 @@ fn catalog() -> Vec<AgentDefinition> {
             description: "An open-source, extensible agent that goes beyond code suggestions to run whole tasks.",
             command: "goose",
             install: Some("curl -fsSL https://github.com/block/goose/releases/download/stable/download_cli.sh | bash"),
+            install_windows: None,
             homepage: Some("https://block.github.io/goose/"),
         },
         AgentDefinition {
@@ -141,6 +156,7 @@ fn catalog() -> Vec<AgentDefinition> {
             description: "Moonshot's terminal coding agent built around the Kimi models.",
             command: "kimi",
             install: Some("curl -LsSf https://code.kimi.com/install.sh | bash"),
+            install_windows: None,
             homepage: Some("https://github.com/MoonshotAI/kimi-cli"),
         },
         AgentDefinition {
@@ -150,6 +166,7 @@ fn catalog() -> Vec<AgentDefinition> {
             description: "Runs the `puku` command. Install it per the vendor's instructions; edit the command from the agent's page if yours is named differently.",
             command: "puku",
             install: None,
+            install_windows: None,
             homepage: None,
         },
         AgentDefinition {
@@ -159,6 +176,7 @@ fn catalog() -> Vec<AgentDefinition> {
             description: "Runs the `agy` command. Install it per the vendor's instructions; edit the command from the agent's page if yours is named differently.",
             command: "agy",
             install: None,
+            install_windows: None,
             homepage: None,
         },
     ]
@@ -198,6 +216,11 @@ pub struct AgentStatus {
     /// The program and leading arguments that run `install` as a script:
     /// `sh -c` on Unix, PowerShell on Windows.
     pub install_shell: Vec<String>,
+    /// What actually runs: `install` after a line that finds what a terminal
+    /// opened now would (see `install_prelude`). `install` is what's shown.
+    pub install_run: Option<String>,
+    /// `install` goes through npm, so Node.js has to be there first.
+    pub needs_node: bool,
 }
 
 /* ------------------------------------------------------------- PATH ---- */
@@ -343,6 +366,8 @@ fn extra_dirs() -> Vec<PathBuf> {
     }
     if let Some(local) = var("LOCALAPPDATA") {
         dirs.push(local.join("pnpm"));
+        // Qwen Code's standalone installer.
+        dirs.push(local.join("qwen-code").join("bin"));
         dirs.push(local.join("Microsoft").join("WinGet").join("Links"));
         let programs = local.join("Programs");
         dirs.push(programs.clone());
@@ -515,21 +540,42 @@ fn install_shell() -> Vec<String> {
         .to_vec()
 }
 
-/// The install one-liner to offer on this OS. On Unix, the catalog's own.
+/// The install one-liner to offer on this OS.
 #[cfg(unix)]
 fn install_script(def: &AgentDefinition) -> Option<&'static str> {
     def.install
 }
 
-/// On Windows only what is known to work there: the npm installs, which are
-/// the same command, and vendors' PowerShell installers. The `curl | bash`
-/// scripts have no Windows equivalent here, so those agents show no button.
 #[cfg(windows)]
 fn install_script(def: &AgentDefinition) -> Option<&'static str> {
-    match def.id {
-        "aider" => Some("irm https://aider.chat/install.ps1 | iex"),
-        _ => def.install.filter(|script| script.starts_with("npm ")),
+    def.install_windows
+}
+
+/// Whether an install line needs npm, and so Node.js.
+fn uses_npm(script: &str) -> bool {
+    script.trim_start().starts_with("npm ")
+}
+
+/// Runs before the install line. With nvm, `npm` exists only once nvm.sh is
+/// loaded, which a profile without nvm's lines never does; and a `curl | sh`
+/// installer fails obscurely without curl.
+#[cfg(unix)]
+fn install_prelude(script: &str) -> &'static str {
+    if uses_npm(script) {
+        r#"command -v npm >/dev/null 2>&1 || { [ -s "$HOME/.nvm/nvm.sh" ] && . "$HOME/.nvm/nvm.sh"; }; "#
+    } else if script.trim_start().starts_with("curl ") {
+        r#"command -v curl >/dev/null 2>&1 || { echo "This installer needs curl. Install curl with your package manager, then try again."; exit 127; }; "#
+    } else {
+        ""
     }
+}
+
+/// The terminal starts with the PATH DevsPro itself started with, so Node.js
+/// installed since then isn't on it. The registry has the PATH a terminal
+/// opened now would get; this process's own is kept after it.
+#[cfg(windows)]
+fn install_prelude(_script: &str) -> &'static str {
+    "$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') + ';' + $env:Path; "
 }
 
 /* ---------------------------------------------------- custom agents ---- */
@@ -612,14 +658,30 @@ fn status_of(dirs: &[PathBuf], custom: Option<&CustomAgent>, def: Option<&AgentD
         description,
         command,
         args,
-        install,
         homepage,
         installed: path.is_some(),
         path: path.map(|p| p.to_string_lossy().into_owned()),
         custom: is_custom,
         launch,
         install_shell: install_shell(),
+        install_run: install.as_deref().map(|script| format!("{}{script}", install_prelude(script))),
+        needs_node: install.as_deref().is_some_and(uses_npm),
+        install,
     }
+}
+
+/// Whether `npm` resolves where a terminal opened now would look.
+#[tauri::command(async)]
+pub fn ai_npm_available() -> bool {
+    let dirs = search_dirs(shell_path().as_deref(), std::env::var("PATH").ok().as_deref(), extra_dirs());
+    find_command("npm", &dirs).is_some()
+}
+
+/// Installs Node.js LTS so an npm-based agent can be installed: winget on
+/// Windows (an administrator prompt), nvm on Linux and macOS (no password).
+#[tauri::command(async)]
+pub fn ai_install_node(app: tauri::AppHandle) -> Result<String, String> {
+    crate::modules::apps::install_node_lts(&app)
 }
 
 /// Every agent, catalog first then custom, each with whether its command
@@ -817,10 +879,67 @@ mod tests {
     fn windows_offers_only_installers_that_run_there() {
         let defs = catalog();
         let script = |id: &str| install_script(defs.iter().find(|d| d.id == id).unwrap());
-        assert_eq!(script("claude-code"), Some("npm install -g @anthropic-ai/claude-code"));
+        assert_eq!(script("claude-code"), Some("irm https://claude.ai/install.ps1 | iex"));
+        assert_eq!(script("codex"), Some("npm install -g @openai/codex"));
         assert_eq!(script("aider"), Some("irm https://aider.chat/install.ps1 | iex"));
         assert_eq!(script("goose"), None);
         assert_eq!(install_shell()[0], "powershell.exe");
+    }
+
+    /// Node.js installed after DevsPro started is on the registry PATH but not
+    /// on this process's, which the install terminal inherits.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_install_first_takes_the_path_a_new_terminal_would_get() {
+        let status = status_of(&[], None, catalog().iter().find(|d| d.id == "gemini-cli"));
+        let run = status.install_run.unwrap();
+        assert!(run.starts_with("$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine')"), "{run}");
+        assert!(run.ends_with("; npm install -g @google/gemini-cli"), "{run}");
+        assert_eq!(status.install.as_deref(), Some("npm install -g @google/gemini-cli"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_npm_install_loads_nvm_when_npm_isnt_already_there() {
+        let status = status_of(&[], None, catalog().iter().find(|d| d.id == "gemini-cli"));
+        let run = status.install_run.unwrap();
+        assert!(run.starts_with("command -v npm "), "{run}");
+        assert!(run.contains(r#". "$HOME/.nvm/nvm.sh""#), "{run}");
+        assert!(run.ends_with("npm install -g @google/gemini-cli"), "{run}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_curl_installer_says_so_when_curl_is_missing() {
+        let status = status_of(&[], None, catalog().iter().find(|d| d.id == "claude-code"));
+        let run = status.install_run.unwrap();
+        assert!(run.starts_with("command -v curl "), "{run}");
+        assert!(run.ends_with("curl -fsSL https://claude.ai/install.sh | bash"), "{run}");
+    }
+
+    /// Node.js is asked for only where npm is what installs it.
+    #[test]
+    fn only_npm_installs_need_node() {
+        let needs = |id: &str| status_of(&[], None, catalog().iter().find(|d| d.id == id)).needs_node;
+        assert!(needs("gemini-cli"));
+        assert!(!needs("claude-code"));
+        assert!(!needs("qwen-code"));
+        assert!(!needs("puku"), "no installer, nothing to need");
+        #[cfg(windows)]
+        for id in ["codex", "opencode", "copilot-cli", "amp"] {
+            assert!(needs(id), "{id}");
+        }
+        #[cfg(unix)]
+        for id in ["codex", "opencode", "copilot-cli", "amp"] {
+            assert!(!needs(id), "{id}");
+        }
+    }
+
+    /// Amp's npm package was renamed; the old name was due to be removed.
+    #[test]
+    fn amp_installs_under_its_current_npm_name() {
+        let amp = catalog().into_iter().find(|d| d.id == "amp").unwrap();
+        assert_eq!(amp.install_windows, Some("npm install -g @ampcode/cli"));
     }
 
     /// The registry PATH is what a fresh terminal gets; it always holds
