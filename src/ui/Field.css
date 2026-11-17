@@ -254,6 +254,12 @@
   max-width: 22rem;
 }
 
+/* In a toolbar, never squeezed to a bare icon: short of room, the toolbar
+   wraps it onto its own line instead. min() still fits a narrower toolbar. */
+.toolbar .search-input {
+  min-width: min(12rem, 100%);
+}
+
 /* In a column, growing means growing *taller* — see the `grow` prop's note. */
 .search-input-fixed {
   flex: 0 0 auto;

@@ -129,6 +129,12 @@
   overflow: visible;
 }
 
+/* A status pill is a value too: clipped, "AVAILABLE" reads as "AVAILAB". It is
+   short, so the column claims its full width rather than cutting it. */
+.dt-td:has(> .status-pill) {
+  max-width: none;
+}
+
 /* Monospace cells opt out too. They hold values that are wrong when clipped —
    a port, a PID, a byte count, a date — where "436…" reads as a smaller number
    rather than as truncated text.

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useConfirm } from "../../../app/ConfirmContext";
 import { useModule } from "../../../app/ModuleRegistry";
+import { isWindows } from "../../../app/platform";
 import {
   ActionGroup,
   Badge,
@@ -40,7 +41,12 @@ export default function AppsPage() {
   const apps = useResource(listApps);
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState(false);
+  // Apps being installed right now. One install runs at a time: two elevated
+  // package-manager runs at once would fight over its lock.
+  const [installing, setInstalling] = useState<Set<string>>(new Set());
+  const busy = installing.size > 0;
+  // Whether the running install came from "Install selected", which then shows it.
+  const [fromSelection, setFromSelection] = useState(false);
   const [outcomes, setOutcomes] = useState<Record<string, InstallOutcome>>({});
   const [error, setError] = useState<string | null>(null);
   const [activeCategory, setActiveCategory] = useState("all");
@@ -64,9 +70,9 @@ export default function AppsPage() {
     });
   }
 
-  async function handleInstall() {
-    if (selected.size === 0) return;
-    const chosen = rows.filter((a) => selected.has(a.id));
+  /** Installs `chosen`: one row's Install button, or the ticked rows. */
+  async function install(chosen: AppStatus[], selection = false) {
+    if (chosen.length === 0 || busy) return;
 
     // A typed version that isn't published would only fail inside the elevated
     // install, after the admin prompt — so it's caught here, before either.
@@ -99,7 +105,9 @@ export default function AppsPage() {
     );
     if (!ok) return;
 
-    setBusy(true);
+    const ids = new Set(chosen.map((a) => a.id));
+    setInstalling(ids);
+    setFromSelection(selection);
     setError(null);
     try {
       const selections = chosen.map((a) => ({
@@ -108,12 +116,12 @@ export default function AppsPage() {
       }));
       const results = await installBatch(selections);
       setOutcomes(Object.fromEntries(results.map((r) => [r.id, r])));
-      setSelected(new Set());
+      setSelected((prev) => new Set([...prev].filter((id) => !ids.has(id))));
       await apps.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setBusy(false);
+      setInstalling(new Set());
     }
   }
 
@@ -255,6 +263,9 @@ export default function AppsPage() {
       key: "category",
       header: "Category",
       priority: 3,
+      // Room for "AI coding tool" on one line; a longer name wraps, never clips.
+      minWidth: "9rem",
+      wrap: true,
       sortValue: (a) => a.category,
       render: (a) => a.category,
     },
@@ -266,6 +277,17 @@ export default function AppsPage() {
       width: "1px",
       render: (a) => (
         <ActionGroup>
+          {!a.installed && (
+            <Button
+              size="sm"
+              icon={Download}
+              loading={installing.has(a.id)}
+              disabled={busy && !installing.has(a.id)}
+              onClick={() => void install([a])}
+            >
+              Install
+            </Button>
+          )}
           {a.homepage && (
             <IconButton
               icon={ExternalLink}
@@ -283,7 +305,7 @@ export default function AppsPage() {
       title={module.label}
       icon={module.icon}
       status={statusOf(apps)}
-      description="apt-based tools you select are installed together in one admin-password prompt. Everything else installs for your own account only, with no elevation — nvm into ~/.nvm, npm tools via your own npm, and standalone binaries like cloudflared into ~/.local/bin."
+      description={headerText(rows)}
       actions={
         <>
           <Button
@@ -297,9 +319,9 @@ export default function AppsPage() {
           <Button
             variant="primary"
             icon={Download}
-            loading={busy}
-            disabled={selected.size === 0}
-            onClick={handleInstall}
+            loading={busy && fromSelection}
+            disabled={selected.size === 0 || (busy && !fromSelection)}
+            onClick={() => void install(rows.filter((a) => selected.has(a.id)), true)}
           >
             Install selected ({selected.size})
           </Button>
@@ -384,4 +406,19 @@ export default function AppsPage() {
       </Stack>
     </Page>
   );
+}
+
+/** Methods that install for the user's own account, with no elevation. */
+const UNPRIVILEGED = new Set(["npm", "git", "binary"]);
+
+/**
+ * The page's one line, in this OS's terms: which package manager the system
+ * tools come from, and what it asks for.
+ */
+export function headerText(rows: AppStatus[]): string {
+  const manager = rows.find((a) => !UNPRIVILEGED.has(a.method))?.method;
+  const from = manager ? ` come from ${manager} and` : "";
+  return isWindows
+    ? `Install developer tools. System packages${from} ask for administrator approval once per install.`
+    : `Install developer tools. System packages${from} ask for your password once per install.`;
 }
