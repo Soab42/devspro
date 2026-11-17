@@ -1,11 +1,15 @@
-//! Unlocking a profile with Windows Hello (face, fingerprint or PIN) instead
-//! of its password. Off per profile until switched on in Settings; switching
-//! it on asks Hello once, so it is known to work before the lock screen relies
-//! on it. The password keeps working either way.
+//! Unlocking a profile with the operating system's own check instead of its
+//! password: Windows Hello (face, fingerprint or PIN) on Windows, and on Linux
+//! "device authentication" through polkit, the desktop's own dialog asking for
+//! the user's login password (or fingerprint, where the system's PAM has it).
+//! Off per profile until switched on in Settings; switching it on asks once,
+//! so it is known to work before the lock screen relies on it. The password
+//! keeps working either way.
 //!
 //! Like the password itself (see the module docs above), this proves no more
-//! than the Windows account already does, which is what the lock is for.
-//! Elsewhere `available` is false and the option isn't offered.
+//! than the OS account already does, which is what the lock is for. DevsPro
+//! never sees the system password, only whether the check passed. Where
+//! neither is set up, `available` is false and the option isn't offered.
 
 use serde::Serialize;
 use tauri::State;
@@ -19,10 +23,13 @@ fn key(profile_id: &str) -> String {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct HelloStatus {
-    /// This machine has Windows Hello set up.
+    /// This machine can do the check: Windows Hello is set up, or the polkit
+    /// action DevsPro's package installs is there.
     pub available: bool,
     /// It may unlock this profile.
     pub enabled: bool,
+    /// Which check it is, for the words the UI uses: "windows-hello" or "system".
+    pub kind: &'static str,
 }
 
 fn enabled(conn: &rusqlite::Connection, profile_id: &str) -> bool {
@@ -42,7 +49,7 @@ fn profile(conn: &rusqlite::Connection, profile_id: &str) -> Result<Profile, Str
 pub fn auth_hello_status(db: State<crate::db::Db>, profile_id: String) -> Result<HelloStatus, String> {
     let available = platform::available();
     let conn = db.0.lock().map_err(|e| e.to_string())?;
-    Ok(HelloStatus { available, enabled: available && enabled(&conn, &profile_id) })
+    Ok(HelloStatus { available, enabled: available && enabled(&conn, &profile_id), kind: platform::KIND })
 }
 
 /// Turns Hello unlock on (after one successful Hello check) or off.
@@ -73,7 +80,7 @@ pub fn auth_set_hello(
         conn.execute("DELETE FROM settings WHERE key = ?1", [key(&profile_id)])
     }
     .map_err(|e| e.to_string())?;
-    Ok(HelloStatus { available: platform::available(), enabled: on })
+    Ok(HelloStatus { available: platform::available(), enabled: on, kind: platform::KIND })
 }
 
 /// The lock screen's "Unlock with Windows Hello": opens the profile once
@@ -100,6 +107,8 @@ pub fn auth_unlock_with_hello(
 #[cfg(windows)]
 mod platform {
     use tauri::Manager;
+
+    pub const KIND: &str = "windows-hello";
     use windows::core::{factory, HSTRING};
     use windows_future::IAsyncOperation;
     use windows::Security::Credentials::UI::{
@@ -145,14 +154,84 @@ mod platform {
     }
 }
 
-#[cfg(not(windows))]
+/// polkit: `pkcheck` asks whether this process may perform DevsPro's unlock
+/// action, whose policy (shipped in the deb and rpm) is `auth_self`. polkit
+/// has the desktop's authentication agent ask for the user's own login
+/// password, never an administrator's, and answers only yes or no.
+#[cfg(target_os = "linux")]
 mod platform {
+    use std::process::Command;
+
+    pub const KIND: &str = "system";
+
+    /// The action in `policy/com.codevionix.devspro.policy`.
+    const ACTION: &str = "com.codevionix.devspro.unlock";
+
+    /// polkit runs here and knows DevsPro's unlock action, which only an
+    /// installed package puts in place.
+    pub fn available() -> bool {
+        Command::new("pkaction")
+            .args(["--action-id", ACTION])
+            .output()
+            .is_ok_and(|out| out.status.success())
+    }
+
+    pub fn verify(_app: &tauri::AppHandle, _message: &str) -> Result<(), String> {
+        let out = Command::new("pkcheck")
+            .args(["--action-id", ACTION, "--process", &this_process(), "--allow-user-interaction"])
+            .output()
+            .map_err(|e| format!("device authentication couldn't start: {e}"))?;
+        match out.status.code() {
+            Some(0) => Ok(()),
+            code => Err(failure(code, &String::from_utf8_lossy(&out.stderr))),
+        }
+    }
+
+    /// `pid,start-time,uid`, the form polkit trusts: a bare pid could be
+    /// reused by another process between asking and checking.
+    fn this_process() -> String {
+        let pid = std::process::id();
+        let start = std::fs::read_to_string("/proc/self/stat")
+            .ok()
+            .and_then(|stat| start_time(&stat))
+            .unwrap_or_default();
+        // SAFETY: getuid has no preconditions and cannot fail.
+        let uid = unsafe { libc::getuid() };
+        format!("{pid},{start},{uid}")
+    }
+
+    /// Field 22 of /proc/<pid>/stat. The command name in field 2 is in
+    /// parentheses and may hold spaces, so counting starts after its ')'.
+    pub(super) fn start_time(stat: &str) -> Option<u64> {
+        let after_name = &stat[stat.rfind(')')? + 1..];
+        after_name.split_whitespace().nth(19)?.parse().ok()
+    }
+
+    /// pkcheck's exit codes, in the user's terms. With no authentication agent
+    /// running (no desktop session) it also exits 2, the code for a dismissed
+    /// dialog, so what it printed is looked at first.
+    pub(super) fn failure(code: Option<i32>, stderr: &str) -> String {
+        if stderr.contains("no agent") || stderr.contains("No authentication agent") {
+            return "No authentication dialog is available in this session; use the password".to_string();
+        }
+        match code {
+            Some(2) => "Device authentication was cancelled".to_string(),
+            Some(1) => "Device authentication didn't confirm it's you".to_string(),
+            _ => format!("Device authentication failed: {}", stderr.trim()),
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+mod platform {
+    pub const KIND: &str = "system";
+
     pub fn available() -> bool {
         false
     }
 
     pub fn verify(_app: &tauri::AppHandle, _message: &str) -> Result<(), String> {
-        Err("Windows Hello is only on Windows".to_string())
+        Err("device authentication isn't available on this system".to_string())
     }
 }
 
@@ -177,6 +256,26 @@ mod tests {
         conn.execute("INSERT INTO settings (key, value) VALUES (?1, '1')", [key(&a.id)]).unwrap();
         assert!(enabled(&conn, &a.id));
         assert!(!enabled(&conn, &b.id));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_start_time_is_read_past_a_command_name_with_spaces() {
+        let stat = "4242 (dev spro) S 1 4242 4242 0 -1 4194560 100 0 0 0 5 3 0 0 20 0 9 0 777123 123456 789";
+        assert_eq!(platform::start_time(stat), Some(777123));
+        assert_eq!(platform::start_time("garbage"), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pkcheck_outcomes_are_said_plainly() {
+        assert_eq!(platform::failure(Some(2), ""), "Device authentication was cancelled");
+        assert_eq!(platform::failure(Some(1), "Not authorized."), "Device authentication didn't confirm it's you");
+        // What polkit 0.105 prints, with exit 2, when no agent is running.
+        assert!(
+            platform::failure(Some(2), "Authorization requires authentication but no agent is available.")
+                .starts_with("No authentication dialog"),
+        );
     }
 
     #[test]

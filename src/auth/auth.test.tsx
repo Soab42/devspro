@@ -217,3 +217,58 @@ describe("Windows Hello (#1)", () => {
   });
 });
 
+
+describe("Device authentication on Linux (#16)", () => {
+  const locked = { ...me, has_password: true };
+
+  it("is called device authentication, and unlocks the same way", async () => {
+    start({
+      auth_has_profile: true,
+      auth_current_session: null,
+      auth_list_profiles: [locked],
+      auth_hello_status: { available: true, enabled: true, kind: "system" },
+      auth_unlock_with_hello: locked,
+    });
+    fireEvent.click(await screen.findByText("Use device authentication"));
+    expect(await screen.findByText("unlocked")).toBeTruthy();
+    expect(screen.queryByText("Unlock with Windows Hello")).toBeNull();
+    expect(invoke).toHaveBeenCalledWith("auth_unlock_with_hello", { profileId: "p1" });
+  });
+
+  it("is switched on in Settings under the same name", async () => {
+    invoke.mockImplementation(async (cmd: string) =>
+      ({
+        auth_has_profile: true,
+        auth_current_session: locked,
+        auth_hello_status: { available: true, enabled: false, kind: "system" },
+      })[cmd],
+    );
+    render(
+      <AuthProvider>
+        <PasswordSection />
+      </AuthProvider>,
+    );
+    expect(await screen.findByText("Use device authentication")).toBeTruthy();
+    expect(screen.getByText(/Your computer's login password, or fingerprint where it's set up/)).toBeTruthy();
+  });
+
+  it("falls back to the password with the reason when it's cancelled", async () => {
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "auth_unlock_with_hello") throw "Device authentication was cancelled";
+      return ({
+        auth_has_profile: true,
+        auth_current_session: null,
+        auth_list_profiles: [locked],
+        auth_hello_status: { available: true, enabled: true, kind: "system" },
+      } as Record<string, unknown>)[cmd];
+    });
+    render(
+      <AuthProvider>
+        <Gate />
+      </AuthProvider>,
+    );
+    fireEvent.click(await screen.findByText("Use device authentication"));
+    expect(await screen.findByText("Device authentication was cancelled")).toBeTruthy();
+    expect(screen.getByLabelText("Password")).toBeTruthy();
+  });
+});

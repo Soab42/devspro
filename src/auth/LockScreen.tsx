@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { helloStatus, useAuth } from "./AuthContext";
+import { type HelloStatus, deviceAuthWords, helloStatus, useAuth } from "./AuthContext";
 import {
   Button,
   Callout,
@@ -11,7 +11,7 @@ import {
   Stack,
   TextInput,
 } from "../ui";
-import { Eye, EyeOff, Lock, ScanFace } from "../ui/icons";
+import { Eye, EyeOff, Lock } from "../ui/icons";
 import ResetPassword from "./ResetPassword";
 import "./Auth.css";
 
@@ -35,14 +35,15 @@ export default function LockScreen() {
   // A profile made without a password opens with a plain "Continue".
   const needsPassword = activeProfile?.has_password ?? true;
 
-  // Windows Hello, where it is set up and turned on for this profile.
-  const [hello, setHello] = useState(false);
+  // Windows Hello, or device authentication on Linux, where it is set up and
+  // turned on for this profile. Its kind decides what the button says.
+  const [hello, setHello] = useState<HelloStatus["kind"] | false>(false);
   useEffect(() => {
     setHello(false);
     if (!activeId || !needsPassword) return;
     let current = true;
     helloStatus(activeId)
-      .then((s) => current && setHello(s.available && s.enabled))
+      .then((s) => current && setHello(s.available && s.enabled ? (s.kind ?? "windows-hello") : false))
       .catch(() => undefined);
     return () => {
       current = false;
@@ -154,8 +155,8 @@ export default function LockScreen() {
                 {needsPassword ? "Unlock" : "Continue"}
               </Button>
               {hello && (
-                <Button icon={ScanFace} size="lg" fullWidth disabled={busy} onClick={() => void handleHello()}>
-                  Unlock with Windows Hello
+                <Button icon={deviceAuthWords(hello).icon} size="lg" fullWidth disabled={busy} onClick={() => void handleHello()}>
+                  {deviceAuthWords(hello).button}
                 </Button>
               )}
               {needsPassword && (

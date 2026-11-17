@@ -24,4 +24,18 @@
     </defaults>
     <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/ldm-helper</annotate>
   </action>
+
+  <!-- "Use device authentication" on the lock screen (src/auth/hello.rs). auth_self:
+       the user's own login password (or fingerprint, where PAM has it), never an
+       administrator's. Nothing is kept: every unlock asks again. -->
+  <action id="com.codevionix.devspro.unlock">
+    <description>Unlock DevsPro</description>
+    <message>Authenticate to unlock DevsPro</message>
+    <icon_name>devspro</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

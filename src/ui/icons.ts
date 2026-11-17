@@ -191,6 +191,7 @@ export {
   StarOff, // file manager: remove from favourites
   Wifi, // host status strip: network
   ScanFace, // unlock with Windows Hello
+  FingerprintPattern, // unlock with device authentication (Linux)
   Scissors, // cut to the file clipboard
   Rows2, // SFTP panes stacked
   ChevronsRightLeft, // fold an SFTP pane (side by side)

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { type HelloStatus, helloStatus, setHello, useAuth } from "../../../auth/AuthContext";
+import { type HelloStatus, deviceAuthWords, helloStatus, setHello, useAuth } from "../../../auth/AuthContext";
 import { NewPasswordFields, useNewPassword } from "../../../auth/NewPasswordFields";
 import { Button, Callout, Field, Form, Section, Stack, Switch, TextInput } from "../../../ui";
 import { KeyRound } from "../../../ui/icons";
@@ -92,8 +92,8 @@ export default function PasswordSection() {
               checked={hello.enabled}
               disabled={helloBusy}
               onChange={(on) => void toggleHello(on)}
-              label="Unlock with Windows Hello"
-              description="Face, fingerprint or PIN instead of the password on the lock screen. The password keeps working; turning this on asks Windows Hello once."
+              label={deviceAuthWords(hello.kind).button}
+              description={deviceAuthWords(hello.kind).description}
             />
           )}
 

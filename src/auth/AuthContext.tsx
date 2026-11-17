@@ -1,4 +1,5 @@
 import { createContext, ReactNode, useContext, useEffect, useState } from "react";
+import { FingerprintPattern, ScanFace } from "../ui/icons";
 import { invoke } from "@tauri-apps/api/core";
 
 export interface Profile {
@@ -11,10 +12,29 @@ export interface Profile {
 
 type AuthStatus = "loading" | "no-profile" | "locked" | "unlocked";
 
-/** Whether Windows Hello is set up here, and allowed to unlock a profile. */
+/** Whether the OS's own check is set up here, and allowed to unlock a profile. */
 export interface HelloStatus {
   available: boolean;
   enabled: boolean;
+  /** Windows Hello, or on Linux "device authentication" through polkit. */
+  kind?: "windows-hello" | "system";
+}
+
+/** What the lock screen and Settings call the OS's check, and its icon. */
+export function deviceAuthWords(kind: HelloStatus["kind"]) {
+  return kind === "system"
+    ? {
+        button: "Use device authentication",
+        icon: FingerprintPattern,
+        description:
+          "Your computer's login password, or fingerprint where it's set up, instead of DevsPro's password on the lock screen. The password keeps working; turning this on asks once.",
+      }
+    : {
+        button: "Unlock with Windows Hello",
+        icon: ScanFace,
+        description:
+          "Face, fingerprint or PIN instead of the password on the lock screen. The password keeps working; turning this on asks Windows Hello once.",
+      };
 }
 
 export const helloStatus = (profileId: string) => invoke<HelloStatus>("auth_hello_status", { profileId });
