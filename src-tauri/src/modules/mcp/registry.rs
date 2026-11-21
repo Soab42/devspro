@@ -109,6 +109,33 @@ pub fn to_value<T: Serialize>(value: T) -> Result<Value, String> {
     serde_json::to_value(value).map_err(|e| e.to_string())
 }
 
+/// Runs an `async` command from a handler. Handlers run on a blocking thread
+/// (see `server.rs`), where waiting on the runtime is allowed.
+pub fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    tauri::async_runtime::block_on(future)
+}
+
+/// A short confirmation for commands that return nothing.
+pub fn done(message: &str) -> Value {
+    json!({ "ok": true, "message": message })
+}
+
+/// `tail` for log tools: a sensible default, and a ceiling so one call can't
+/// pull a whole log into the agent's context.
+pub fn tail_lines(requested: Option<u32>) -> u32 {
+    requested.unwrap_or(200).clamp(1, 2000)
+}
+
+/// Schema of a `tail` argument.
+pub fn tail_schema() -> Value {
+    json!({ "type": "integer", "minimum": 1, "maximum": 2000, "description": "How many of the last lines to return (default 200)." })
+}
+
+/// Schema of a required string `id`.
+pub fn id_schema(what: &str) -> Value {
+    json!({ "type": "string", "description": format!("The {what}'s id, from the matching list tool.") })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

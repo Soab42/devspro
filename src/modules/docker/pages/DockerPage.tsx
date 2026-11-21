@@ -17,6 +17,7 @@ const EditComposeModal = lazy(() => import("../components/EditComposeModal"));
 import LogsModal from "../components/LogsModal";
 import PortsModal from "../components/PortsModal";
 import { useConfirm } from "../../../app/ConfirmContext";
+import { useMcpChanged } from "../../../app/mcpChanged";
 import { useModule } from "../../../app/ModuleRegistry";
 import {
   ActionGroup,
@@ -83,6 +84,8 @@ export default function DockerPage() {
      before a start. Not polled: refreshed with the container list, which is
      the moment the answer can have changed. */
   const listening = useResource(listPorts, { enabled: dockerUsable });
+  // An agent's change (container started, compose applied, engine started).
+  useMcpChanged("docker", () => Promise.all([detection.refresh(), containers.refresh(), listening.refresh()]));
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);

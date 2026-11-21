@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useConfirm } from "../../../app/ConfirmContext";
+import { useMcpChanged } from "../../../app/mcpChanged";
 import { useModule } from "../../../app/ModuleRegistry";
 import { listSites } from "../../nginx-ssl/api";
 import LogsModal from "../components/LogsModal";
@@ -48,6 +49,7 @@ export default function ScheduledPage() {
   // us, so the log mtime is the only signal that a run happened.
   const tasks = useResource(listScheduledTasks, { pollMs: 10000 });
   const sites = useResource(listSites);
+  useMcpChanged("scheduled", tasks.refresh);
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

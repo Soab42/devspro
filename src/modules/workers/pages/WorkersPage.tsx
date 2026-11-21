@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useConfirm } from "../../../app/ConfirmContext";
+import { useMcpChanged } from "../../../app/mcpChanged";
 import { useModule } from "../../../app/ModuleRegistry";
 import { listSites } from "../../nginx-ssl/api";
 import LogsModal from "../components/LogsModal";
@@ -47,6 +48,7 @@ export default function WorkersPage() {
 
   const workers = useResource(listWorkers, { pollMs: 5000 });
   const sites = useResource(listSites);
+  useMcpChanged("workers", workers.refresh);
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
