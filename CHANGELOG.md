@@ -5,6 +5,30 @@ for the version being released becomes the in-app update notes and the
 website's changelog. Keep the headings in this shape — `## <version> — <date>`
 (or `## Unreleased`), then `### <group>` and `- ` bullets.
 
+## 0.2.0 — 2026-11-21
+
+### New
+- **Unlock with Windows Hello.** A profile with a password can turn on Windows Hello in Settings → Password. The lock screen then offers it beside the password, which keeps working.
+- **Device authentication on Linux.** The same for Linux: the desktop's own dialog asks for your login password, or your fingerprint where the system has it set up. Turn it on per profile in Settings → Password.
+- **Reconnect dropped SSH and SFTP connections.** DevsPro notices when the server or network drops a connection, says so, and offers Reconnect, which opens the same folders again. Settings → Remote sessions can also disconnect sessions left unused for 15 minutes to 4 hours, with a minute's warning first (off by default).
+- **Copy and move between server folders in SFTP.** Copy to… and Move to… on a remote file or a selection, with a folder picker and a choice of Replace, Keep both or Skip when a name is taken. The Local pane can select files too, and copy or move them to the server.
+- **Terminal settings.** Choose the default shell (PowerShell 7, Windows PowerShell, cmd, Git Bash, WSL, Nushell, or your own), its arguments and the folder it starts in. The side terminal now has tabs.
+- **AI agents keep running in the background,** like terminals and SFTP. The sidebar shows how many are running.
+- **Tooltips on every button,** shown on hover or keyboard focus, with keyboard shortcuts where there are some.
+
+### Improved
+- **Installing AI agents** uses the vendor's own installer where there is one, so Claude Code and Qwen Code no longer need Node.js. When an agent does need npm and it is missing, DevsPro offers to install Node.js first and then carries on.
+- **nginx installed with winget** now starts and reloads, and nginx has Start and Stop buttons on both Windows and Linux.
+- **Tools installed while DevsPro is open** are found at once, without restarting it.
+- **Apps page:** an Install button on each row, status labels no longer cut off, and a short header in your system's terms.
+- **Background checks pause while the window is minimised,** so an SSH host isn't kept busy in the background.
+- **The memory watchdog** is on by default on Linux and off on Windows. A setting you have saved is kept.
+- **Settings:** the Interface size row lines up with the rest, and rows fit when the page is narrow.
+
+### Fixed
+- **Windows:** adding a site no longer fails with "Access is denied" when another program holds the hosts file open.
+- **SFTP on Windows:** Up and the path bar in the Local pane work with Windows paths.
+
 ## 0.1.0 — 2026-11-10
 
 ### System
