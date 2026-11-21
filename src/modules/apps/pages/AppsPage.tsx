@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useConfirm } from "../../../app/ConfirmContext";
+import { useMcpChanged } from "../../../app/mcpChanged";
 import { useModule } from "../../../app/ModuleRegistry";
 import { isWindows } from "../../../app/platform";
 import {
@@ -39,6 +40,7 @@ export default function AppsPage() {
   const confirmAction = useConfirm();
   const module = useModule("apps");
   const apps = useResource(listApps);
+  useMcpChanged("apps", apps.refresh);
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   // Apps being installed right now. One install runs at a time: two elevated

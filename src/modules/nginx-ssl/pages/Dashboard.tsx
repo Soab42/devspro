@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useMcpChanged } from "../../../app/mcpChanged";
 import { useModule } from "../../../app/ModuleRegistry";
 import { isWindows } from "../../../app/platform";
 import { Page, StatusPill, Tabs, useResource } from "../../../ui";
@@ -40,6 +41,9 @@ export default function Dashboard() {
   const webServer = useResource(getWebServer);
   const ca = useResource(caStatus);
   const sites = useResource(listSites);
+  useMcpChanged("nginx-ssl", () =>
+    Promise.all([nginx.refresh(), apache.refresh(), webServer.refresh(), ca.refresh(), sites.refresh()]),
+  );
 
   const serving = webServer.data === "apache" ? apache.data : nginx.data;
   const servingLabel = webServer.data === "apache" ? "Apache" : "nginx";

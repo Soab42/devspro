@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useConfirm } from "../../../app/ConfirmContext";
+import { useMcpChanged } from "../../../app/mcpChanged";
 import { useModule } from "../../../app/ModuleRegistry";
 import CommandModal from "../components/CommandModal";
 import {
@@ -57,6 +58,7 @@ export default function ProcessesPage() {
   const confirmAction = useConfirm();
   const module = useModule("processes");
   const ports = useResource(listPorts);
+  useMcpChanged("processes", ports.refresh);
 
   const [filter, setFilter] = useState("");
   const [category, setCategory] = useState<Category | "all">("all");

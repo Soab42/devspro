@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { useConfirm } from "../../../app/ConfirmContext";
+import { useMcpChanged } from "../../../app/mcpChanged";
 import { useModule } from "../../../app/ModuleRegistry";
 import {
   Badge,
@@ -47,6 +48,11 @@ export default function RedisPage() {
     return ping(conn);
   }, [conn]);
   const status = useResource(fetchPing, { enabled: conn !== null, pollMs: PING_MS });
+  // An agent's delete or flush: rescan the Keys tab too, as a flush here does.
+  useMcpChanged("redis", () => {
+    setEpoch((n) => n + 1);
+    if (conn) void status.refresh();
+  });
 
   function connect(next: RedisConn) {
     try {

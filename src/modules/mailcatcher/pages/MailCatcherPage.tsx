@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useConfirm } from "../../../app/ConfirmContext";
+import { useMcpChanged } from "../../../app/mcpChanged";
 import { useModule } from "../../../app/ModuleRegistry";
 import {
   Button,
@@ -70,6 +71,7 @@ export default function MailCatcherPage() {
   const confirmAction = useConfirm();
   const module = useModule("mailcatcher");
   const status = useResource(getStatus);
+  useMcpChanged("mailcatcher", status.refresh);
   const data = status.data;
 
   const [backend, setBackend] = useState<Backend>("native");

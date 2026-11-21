@@ -1,5 +1,6 @@
 import { Page, useResource } from "../../../ui";
 import { useModule } from "../../../app/ModuleRegistry";
+import { useMcpChanged } from "../../../app/mcpChanged";
 import BrowserPanel from "../browser/BrowserPanel";
 import { listDatabases } from "../api";
 import { useDockerGate } from "../../docker/blocked";
@@ -23,6 +24,7 @@ export default function DataBrowserPage() {
   const module = useModule("data-browser");
   const docker = useDockerGate();
   const databases = useResource(listDatabases, { enabled: docker.usable });
+  useMcpChanged("data-browser", databases.refresh);
 
   // DevsPro's own MySQL/Postgres services, offered alongside saved custom
   // connections in the picker. Grouped here rather than in BrowserPanel

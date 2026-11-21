@@ -39,12 +39,18 @@ CREATE TABLE mcp_audit (
 CREATE INDEX mcp_audit_at ON mcp_audit (at);
 "#;
 
+/// Modules an agent gets only when the user names them: agents already have
+/// their own file and git tools, and .env files hold secrets. "Every module"
+/// (`modules: None`) leaves these out.
+pub const OPTIONAL_MODULES: [&str; 2] = ["file-manager", "env-diff"];
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Client {
     pub id: String,
     pub name: String,
-    /// None: every module.
+    /// None: every module except `OPTIONAL_MODULES`. A list grants exactly
+    /// the modules in it, optional ones included.
     pub modules: Option<Vec<String>>,
     pub tiers: Vec<Tier>,
     pub created_at: String,
@@ -58,7 +64,10 @@ impl Client {
     }
 
     pub fn allows_module(&self, module: &str) -> bool {
-        self.modules.as_ref().is_none_or(|m| m.iter().any(|x| x == module))
+        match &self.modules {
+            None => !OPTIONAL_MODULES.contains(&module),
+            Some(granted) => granted.iter().any(|m| m == module),
+        }
     }
 
     pub fn allows_tier(&self, tier: Tier) -> bool {
@@ -291,6 +300,18 @@ mod tests {
         revoke(&conn, &dir, "claude-code").unwrap();
         assert!(authenticate(&conn, &token).unwrap().is_none());
         assert!(!get(&conn, "claude-code").unwrap().unwrap().active());
+    }
+
+    #[test]
+    fn optional_modules_need_naming() {
+        let conn = test_db();
+        let (all, _) = insert(&conn, "All", None, vec![Tier::Read]).unwrap();
+        assert!(all.allows_module("docker"));
+        assert!(!all.allows_module("file-manager"));
+        assert!(!all.allows_module("env-diff"));
+        let (named, _) = insert(&conn, "Named", Some(vec!["file-manager".into()]), vec![Tier::Read]).unwrap();
+        assert!(named.allows_module("file-manager"));
+        assert!(!named.allows_module("env-diff"));
     }
 
     #[test]

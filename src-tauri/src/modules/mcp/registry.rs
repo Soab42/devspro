@@ -81,11 +81,29 @@ impl Tool {
 /// Every tool, in a stable order.
 pub fn tools() -> Vec<Tool> {
     let mut all = Vec::new();
+    all.extend(super::tools::meta::tools());
     all.extend(super::tools::system::tools());
     all.extend(super::tools::docker::tools());
     all.extend(super::tools::workers::tools());
     all.extend(super::tools::scheduled::tools());
     all.extend(super::tools::llm_traces::tools());
+    all.extend(super::tools::web_server::tools());
+    all.extend(super::tools::hosts::tools());
+    all.extend(super::tools::databases::tools());
+    all.extend(super::tools::data_browser::tools());
+    all.extend(super::tools::mailcatcher::tools());
+    all.extend(super::tools::redis::tools());
+    all.extend(super::tools::processes::tools());
+    all.extend(super::tools::memory::tools());
+    all.extend(super::tools::logs::tools());
+    all.extend(super::tools::cleaner::tools());
+    all.extend(super::tools::apps::tools());
+    all.extend(super::tools::http_client::tools());
+    all.extend(super::tools::misc::tools());
+    all.extend(super::tools::ssh::tools());
+    all.extend(super::tools::sftp::tools());
+    all.extend(super::tools::file_manager::tools());
+    all.extend(super::tools::env_diff::tools());
     all
 }
 
@@ -173,6 +191,9 @@ mod tests {
         assert!(modules.contains("docker"), "could not read ModuleRegistry.ts");
         for tool in tools() {
             assert!(modules.contains(tool.module), "{} names unknown module {}", tool.name, tool.module);
+        }
+        for optional in super::super::clients::OPTIONAL_MODULES {
+            assert!(modules.contains(optional), "optional module {optional} doesn't exist");
         }
     }
 

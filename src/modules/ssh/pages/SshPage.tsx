@@ -1,4 +1,5 @@
 import { useNavigate } from "react-router-dom";
+import { useMcpChanged } from "../../../app/mcpChanged";
 import { useModule } from "../../../app/ModuleRegistry";
 import { useRemembered } from "../../../app/pageMemory";
 import { Button, Page, Tabs, statusOf, useResource } from "../../../ui";
@@ -19,6 +20,7 @@ export default function SshPage() {
   const keys = useResource(listKeys);
   const navigate = useNavigate();
   const [tab, setTab] = useRemembered<TabId>("ssh:tab", "hosts");
+  useMcpChanged("ssh", () => Promise.all([hosts.refresh(), keys.refresh()]));
 
   return (
     <Page
