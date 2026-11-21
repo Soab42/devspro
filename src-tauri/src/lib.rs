@@ -103,6 +103,7 @@ pub fn run() {
         // The terminal copies through this rather than the webview's clipboard,
         // which refuses writes that don't come straight from a click or key.
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -164,6 +165,9 @@ pub fn run() {
                             let _ = app_handle.emit_to("main", "app:sessions-ended", ());
                             if let Some(window) = app_handle.get_webview_window("main") {
                                 let _ = window.hide();
+                            }
+                            if mcp::keeps_running(&app_handle) {
+                                mcp::on_hidden_to_tray(&app_handle);
                             }
                         }
                     }
@@ -489,6 +493,12 @@ pub fn run() {
             mcp::mcp_client_update,
             mcp::mcp_client_revoke,
             mcp::mcp_audit_recent,
+            mcp::mcp_client_forget_always_allow,
+            mcp::mcp_approvals_pending,
+            mcp::mcp_approvals_count,
+            mcp::mcp_approval_answer,
+            mcp::mcp_quit,
+            mcp::mcp_set_paused,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

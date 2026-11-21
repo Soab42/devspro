@@ -13,7 +13,40 @@ import {
 } from "../ui";
 import { Eye, EyeOff, Lock } from "../ui/icons";
 import ResetPassword from "./ResetPassword";
+import { approvalsCount, onApprovalsChanged } from "../app/mcp";
 import "./Auth.css";
+
+/**
+ * How many AI agent calls are waiting for approval — the count only: what
+ * they want, and with which arguments, shows after unlocking.
+ */
+function AgentsWaiting() {
+  const [count, setCount] = useState(0);
+
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    let gone = false;
+    const load = () =>
+      void approvalsCount()
+        .then((n) => !gone && setCount(typeof n === "number" ? n : 0))
+        .catch(() => {});
+    load();
+    onApprovalsChanged(load)
+      .then((unlisten) => (gone ? unlisten() : (off = unlisten)))
+      .catch(() => {});
+    return () => {
+      gone = true;
+      off?.();
+    };
+  }, []);
+
+  if (count === 0) return null;
+  return (
+    <Callout tone="warning" title={count === 1 ? "An AI agent is waiting for you" : `${count} AI agent requests are waiting`}>
+      Unlock to see what it wants to do and allow or deny it.
+    </Callout>
+  );
+}
 
 function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -98,6 +131,7 @@ export default function LockScreen() {
                   {needsPassword ? "Enter your password to continue." : "This profile has no password."}
                 </p>
               </div>
+              <AgentsWaiting />
 
               {profiles.length > 1 ? (
                 <Field label="Profile" htmlFor="lock-profile">

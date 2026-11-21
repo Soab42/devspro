@@ -39,6 +39,11 @@ CREATE TABLE mcp_audit (
 CREATE INDEX mcp_audit_at ON mcp_audit (at);
 "#;
 
+/// Appended to `db::later_migrations` after `MIGRATION_MCP`: the tools the
+/// user said "always allow" for, per client (a JSON array of tool names).
+pub const MIGRATION_MCP_ALWAYS_ALLOW: &str =
+    "ALTER TABLE mcp_clients ADD COLUMN always_allow TEXT NOT NULL DEFAULT '[]';";
+
 /// Modules an agent gets only when the user names them: agents already have
 /// their own file and git tools, and .env files hold secrets. "Every module"
 /// (`modules: None`) leaves these out.
@@ -53,12 +58,18 @@ pub struct Client {
     /// the modules in it, optional ones included.
     pub modules: Option<Vec<String>>,
     pub tiers: Vec<Tier>,
+    /// Tools that run without asking each time (the user chose "Always allow").
+    pub always_allow: Vec<String>,
     pub created_at: String,
     pub last_used_at: Option<String>,
     pub revoked_at: Option<String>,
 }
 
 impl Client {
+    pub fn always_allows(&self, tool: &str) -> bool {
+        self.always_allow.iter().any(|t| t == tool)
+    }
+
     pub fn active(&self) -> bool {
         self.revoked_at.is_none()
     }
@@ -109,20 +120,54 @@ pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 48 && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-const COLUMNS: &str = "id, name, modules, tiers, created_at, last_used_at, revoked_at";
+const COLUMNS: &str = "id, name, modules, tiers, created_at, last_used_at, revoked_at, always_allow";
 
 fn row_to_client(row: &rusqlite::Row) -> rusqlite::Result<Client> {
     let modules: Option<String> = row.get(2)?;
     let tiers: String = row.get(3)?;
+    let always: String = row.get(7)?;
     Ok(Client {
         id: row.get(0)?,
         name: row.get(1)?,
         modules: modules.and_then(|m| serde_json::from_str(&m).ok()),
         tiers: serde_json::from_str(&tiers).unwrap_or_default(),
+        always_allow: serde_json::from_str(&always).unwrap_or_default(),
         created_at: row.get(4)?,
         last_used_at: row.get(5)?,
         revoked_at: row.get(6)?,
     })
+}
+
+fn save_always_allow(conn: &Connection, id: &str, tools: &[String]) -> Result<(), String> {
+    conn.execute(
+        "UPDATE mcp_clients SET always_allow = ?2 WHERE id = ?1",
+        params![id, serde_json::to_string(tools).unwrap_or_else(|_| "[]".into())],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// "Always allow" for one tool from now on.
+pub fn add_always_allow(conn: &Connection, id: &str, tool: &str) -> Result<(), String> {
+    let client = get(conn, id)?.ok_or_else(|| format!("no agent \"{id}\""))?;
+    if client.always_allows(tool) {
+        return Ok(());
+    }
+    let mut tools = client.always_allow;
+    tools.push(tool.to_string());
+    tools.sort();
+    save_always_allow(conn, id, &tools)
+}
+
+/// Asks again for `tool`, or for every tool when None.
+pub fn forget_always_allow(conn: &Connection, id: &str, tool: Option<&str>) -> Result<Client, String> {
+    let client = get(conn, id)?.ok_or_else(|| format!("no agent \"{id}\""))?;
+    let tools: Vec<String> = match tool {
+        Some(tool) => client.always_allow.into_iter().filter(|t| t != tool).collect(),
+        None => Vec::new(),
+    };
+    save_always_allow(conn, id, &tools)?;
+    get(conn, id)?.ok_or_else(|| format!("no agent \"{id}\""))
 }
 
 pub fn list(conn: &Connection) -> Result<Vec<Client>, String> {
@@ -300,6 +345,22 @@ mod tests {
         revoke(&conn, &dir, "claude-code").unwrap();
         assert!(authenticate(&conn, &token).unwrap().is_none());
         assert!(!get(&conn, "claude-code").unwrap().unwrap().active());
+    }
+
+    #[test]
+    fn always_allow_rules_are_added_once_and_forgotten() {
+        let conn = test_db();
+        let (client, _) = insert(&conn, "Codex", None, Tier::DEFAULT_GRANT.to_vec()).unwrap();
+        assert!(client.always_allow.is_empty());
+        add_always_allow(&conn, "codex", "workers_delete").unwrap();
+        add_always_allow(&conn, "codex", "workers_delete").unwrap();
+        add_always_allow(&conn, "codex", "redis_flush_db").unwrap();
+        let client = get(&conn, "codex").unwrap().unwrap();
+        assert_eq!(client.always_allow, vec!["redis_flush_db", "workers_delete"]);
+        assert!(client.always_allows("workers_delete"));
+        let client = forget_always_allow(&conn, "codex", Some("workers_delete")).unwrap();
+        assert_eq!(client.always_allow, vec!["redis_flush_db"]);
+        assert!(forget_always_allow(&conn, "codex", None).unwrap().always_allow.is_empty());
     }
 
     #[test]

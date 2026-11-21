@@ -13,6 +13,7 @@
 //!   `clients`: paired agents and their tokens; `audit`: what they did.
 //! - `protocol`: MCP itself, dual-era (legacy `initialize` and 2026-07-28).
 
+pub mod approval;
 pub mod audit;
 pub mod bridge;
 pub mod clients;
@@ -76,6 +77,8 @@ pub struct McpState {
     /// A tokio mutex: starting awaits the bind, and it also serialises
     /// start and stop.
     running: tokio::sync::Mutex<Option<server::ServerHandle>>,
+    /// Calls waiting for the user's approval.
+    approvals: approval::Approvals,
 }
 
 fn app_data(app: &AppHandle) -> Result<PathBuf, String> {
@@ -122,10 +125,15 @@ impl server::Backend for AppBackend {
                 clients::touch(&conn, &client.id);
             }
         };
-        if !settings.enabled {
-            let message = "DevsPro's MCP server is turned off; the user can turn it on in DevsPro → MCP Server";
+        let deny = |message: &str| {
             audit(audit::Outcome::Denied, Some(message));
-            return Reply::Denied { message: message.into() };
+            Reply::Denied { message: message.into() }
+        };
+        if !settings.enabled {
+            return deny("DevsPro's MCP server is turned off; the user can turn it on in DevsPro → MCP Server");
+        }
+        if paths::paused_marker(&app_data).exists() {
+            return deny("The user paused agent access to DevsPro (tray menu); ask them to resume it");
         }
         if unlocked {
             note_unlocked();
@@ -134,32 +142,86 @@ impl server::Backend for AppBackend {
             locked: !unlocked,
             unlocked_since_start: UNLOCKED_SINCE_START.load(Ordering::Relaxed),
         };
+        let run = || match (tool.handler)(&self.app, arguments.clone()) {
+            Ok(value) => {
+                audit(audit::Outcome::Ok, None);
+                if !matches!(tool.tier, Tier::Read | Tier::Secret) {
+                    notify_changed(&self.app, tool.module);
+                }
+                Reply::Ok { value }
+            }
+            Err(message) => {
+                audit(audit::Outcome::Error, Some(&message));
+                Reply::ToolError { message }
+            }
+        };
         match policy::decide(&settings, &client, &tool, &disabled, lock) {
-            policy::Decision::Deny(message) => {
-                audit(audit::Outcome::Denied, Some(&message));
-                Reply::Denied { message }
-            }
-            policy::Decision::NeedsApproval => {
-                // Approval prompts arrive with the tools that need them.
-                let message = "this tool needs the user's approval, which this version of DevsPro can't ask for yet";
-                audit(audit::Outcome::Denied, Some(message));
-                Reply::Denied { message: message.into() }
-            }
-            policy::Decision::Allow => match (tool.handler)(&self.app, arguments.clone()) {
-                Ok(value) => {
-                    audit(audit::Outcome::Ok, None);
-                    if !matches!(tool.tier, Tier::Read | Tier::Secret) {
-                        notify_changed(&self.app, tool.module);
+            policy::Decision::Deny(message) => deny(&message),
+            policy::Decision::Allow => run(),
+            policy::Decision::NeedsApproval if client.always_allows(tool.name) => run(),
+            policy::Decision::NeedsApproval => match self.ask(&client, &tool, &arguments, unlocked) {
+                approval::Outcome::Allowed => run(),
+                approval::Outcome::AlwaysAllowed => {
+                    if let Ok(conn) = db.0.lock() {
+                        let _ = clients::add_always_allow(&conn, &client.id, tool.name);
                     }
-                    Reply::Ok { value }
+                    run()
                 }
-                Err(message) => {
-                    audit(audit::Outcome::Error, Some(&message));
-                    Reply::ToolError { message }
-                }
+                approval::Outcome::Denied => deny("The user declined this call"),
+                approval::Outcome::TimedOut => deny(&format!(
+                    "The user didn't answer the approval request within {} seconds; ask them before trying again",
+                    approval::TIMEOUT.as_secs()
+                )),
             },
         }
     }
+}
+
+impl AppBackend {
+    /// Puts the call in front of the user and waits for their answer.
+    fn ask(
+        &self,
+        client: &clients::Client,
+        tool: &registry::Tool,
+        arguments: &serde_json::Value,
+        unlocked: bool,
+    ) -> approval::Outcome {
+        let expires = chrono::Local::now() + chrono::Duration::from_std(approval::TIMEOUT).unwrap_or_default();
+        let request = approval::ApprovalRequest {
+            id: uuid::Uuid::new_v4().to_string(),
+            client_id: client.id.clone(),
+            client_name: client.name.clone(),
+            tool: tool.name.to_string(),
+            title: tool.title.to_string(),
+            description: tool.description.to_string(),
+            module: tool.module.to_string(),
+            tier: tool.tier,
+            arguments: audit::redact(arguments),
+            expires_at: expires.to_rfc3339(),
+        };
+        if !main_window_in_front(&self.app) {
+            let body = if unlocked {
+                format!("{} wants to: {}. Open DevsPro to allow or deny it.", client.name, tool.title)
+            } else {
+                format!("{} is waiting for your approval. Unlock DevsPro to review it.", client.name)
+            };
+            notify_user(&self.app, "An AI agent needs your approval", &body);
+        }
+        let app = self.app.clone();
+        self.app.state::<McpState>().approvals.ask(request, approval::TIMEOUT, || approval::emit_changed(&app))
+    }
+}
+
+fn main_window_in_front(app: &AppHandle) -> bool {
+    app.get_webview_window("main")
+        .is_some_and(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false))
+}
+
+/// An OS notification. Best effort: some systems show none for an
+/// unpackaged build.
+fn notify_user(app: &AppHandle, title: &str, body: &str) {
+    use tauri_plugin_notification::NotificationExt;
+    let _ = app.notification().builder().title(title).body(body).show();
 }
 
 // ---------------------------------------------------------------------------
@@ -230,8 +292,8 @@ pub fn on_startup(app: &AppHandle) {
 /// The user opened DevsPro themselves: lifts a "don't let agents start
 /// DevsPro" block left by an earlier quit.
 pub fn on_user_open(app: &AppHandle) {
-    if let Ok(dir) = app_data(app) {
-        let _ = std::fs::remove_file(paths::paused_marker(&dir));
+    if is_paused(app) {
+        let _ = set_paused(app, false);
     }
 }
 
@@ -333,6 +395,157 @@ pub fn mcp_client_revoke(app: AppHandle, db: State<crate::db::Db>, id: String) -
 pub fn mcp_audit_recent(db: State<crate::db::Db>, limit: Option<u32>) -> Result<Vec<audit::Entry>, String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     audit::recent(&conn, limit.unwrap_or(100))
+}
+
+/// Ask again before `tool` (or every tool, when None) for this agent.
+#[tauri::command(async)]
+pub fn mcp_client_forget_always_allow(
+    db: State<crate::db::Db>,
+    id: String,
+    tool: Option<String>,
+) -> Result<clients::Client, String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    clients::forget_always_allow(&conn, &id, tool.as_deref())
+}
+
+fn require_unlocked(db: &State<crate::db::Db>) -> Result<(), String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    if crate::auth::is_unlocked(&conn) {
+        Ok(())
+    } else {
+        Err("unlock DevsPro first".to_string())
+    }
+}
+
+/// The calls waiting for approval. Only while unlocked: their arguments are
+/// not for the lock screen (see `approval`).
+#[tauri::command(async)]
+pub fn mcp_approvals_pending(
+    db: State<crate::db::Db>,
+    state: State<McpState>,
+) -> Result<Vec<approval::ApprovalRequest>, String> {
+    require_unlocked(&db)?;
+    Ok(state.approvals.list())
+}
+
+/// How many calls are waiting; all the lock screen may know.
+#[tauri::command(async)]
+pub fn mcp_approvals_count(state: State<McpState>) -> usize {
+    state.approvals.count()
+}
+
+#[tauri::command(async)]
+pub fn mcp_approval_answer(
+    db: State<crate::db::Db>,
+    state: State<McpState>,
+    id: String,
+    answer: approval::Answer,
+) -> Result<(), String> {
+    require_unlocked(&db)?;
+    state.approvals.answer(&id, answer)
+}
+
+// ---------------------------------------------------------------------------
+// Keeping DevsPro reachable: tray, pause, quit
+// ---------------------------------------------------------------------------
+
+/// Whether closing the window should keep DevsPro running in the tray so
+/// agents can reach it: whenever MCP is on.
+pub fn keeps_running(app: &AppHandle) -> bool {
+    app_data(app).is_ok_and(|dir| settings::load(&dir).enabled)
+}
+
+const TRAY_NOTICE_SETTING: &str = "mcp_tray_notice_shown";
+
+/// After the window was hidden to the tray because of MCP: says so, once.
+pub fn on_hidden_to_tray(app: &AppHandle) {
+    let db = app.state::<crate::db::Db>();
+    let Ok(conn) = db.0.lock() else { return };
+    if crate::modules::settings::get(&conn, TRAY_NOTICE_SETTING).is_some() {
+        return;
+    }
+    let _ = conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, 'true') ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [TRAY_NOTICE_SETTING],
+    );
+    drop(conn);
+    notify_user(
+        app,
+        "DevsPro is still running",
+        "It stays in the tray so AI agents can use it. Quit from the tray icon to close it.",
+    );
+}
+
+pub fn is_paused(app: &AppHandle) -> bool {
+    app_data(app).is_ok_and(|dir| paths::paused_marker(&dir).exists())
+}
+
+/// Blocks agents (calls are refused, and the bridge won't start DevsPro) or
+/// lets them back in. Opening DevsPro yourself also lifts a block.
+pub fn set_paused(app: &AppHandle, paused: bool) -> Result<(), String> {
+    let dir = app_data(app)?;
+    let marker = paths::paused_marker(&dir);
+    if paused {
+        std::fs::create_dir_all(paths::mcp_dir(&dir)).map_err(|e| e.to_string())?;
+        std::fs::write(&marker, "").map_err(|e| e.to_string())?;
+    } else if marker.exists() {
+        std::fs::remove_file(&marker).map_err(|e| e.to_string())?;
+    }
+    crate::tray::set_pause_checked(app, paused);
+    let _ = app.emit(STATUS_EVENT, ());
+    Ok(())
+}
+
+/// Sent when MCP's status changes outside the MCP page (pause from the tray).
+pub const STATUS_EVENT: &str = "mcp://status-changed";
+
+/// Sent to the main window to ask how to quit (see `request_quit`).
+pub const CONFIRM_QUIT_EVENT: &str = "mcp://confirm-quit";
+
+/// Agents that made a call this recently make Quit ask first.
+const RECENT_AGENT_MINUTES: i64 = 10;
+
+fn agent_recently_active(app: &AppHandle) -> bool {
+    let db = app.state::<crate::db::Db>();
+    let Ok(conn) = db.0.lock() else { return false };
+    let since = chrono::Local::now() - chrono::Duration::minutes(RECENT_AGENT_MINUTES);
+    clients::list(&conn).unwrap_or_default().iter().any(|c| {
+        c.last_used_at
+            .as_deref()
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+            .is_some_and(|t| t >= since)
+    })
+}
+
+/// Quit from the tray. When agents are using DevsPro, the window comes up
+/// and asks whether to let them start it again; otherwise it just quits.
+pub fn request_quit(app: &AppHandle) {
+    if keeps_running(app) && agent_recently_active(app) {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.show();
+            let _ = window.set_focus();
+            if window.emit(CONFIRM_QUIT_EVENT, ()).is_ok() {
+                return;
+            }
+        }
+    }
+    app.exit(0);
+}
+
+/// The answer to the quit question. `block_agents`: don't let agents start
+/// DevsPro until the user opens it themselves.
+#[tauri::command(async)]
+pub fn mcp_quit(app: AppHandle, block_agents: bool) -> Result<(), String> {
+    if block_agents {
+        set_paused(&app, true)?;
+    }
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn mcp_set_paused(app: AppHandle, paused: bool) -> Result<(), String> {
+    set_paused(&app, paused)
 }
 
 #[cfg(test)]

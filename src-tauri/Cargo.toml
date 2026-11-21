@@ -37,6 +37,9 @@ tauri-plugin-clipboard-manager = "2"
 # the background when an agent needs it; without this, the user opening DevsPro
 # afterwards would start a second copy on the same database and ports.
 tauri-plugin-single-instance = "2"
+# Tells the user an AI agent is waiting for approval when DevsPro's window is
+# hidden in the tray (src/modules/mcp/approval.rs).
+tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.31", features = ["bundled"] }

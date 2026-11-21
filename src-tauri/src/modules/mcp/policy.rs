@@ -121,6 +121,7 @@ mod tests {
             name: "C".into(),
             modules: None,
             tiers: Tier::DEFAULT_GRANT.to_vec(),
+            always_allow: Vec::new(),
             created_at: String::new(),
             last_used_at: None,
             revoked_at: None,
