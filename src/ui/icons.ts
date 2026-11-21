@@ -41,6 +41,7 @@ export {
 
   /* ---- ai agents ---- */
   Bot, // AI agents module
+  Cable, // MCP Server module
   Sparkles, // launch an agent
 
   /* ---- ssh ---- */

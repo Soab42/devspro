@@ -17,6 +17,7 @@ pub mod approval;
 pub mod audit;
 pub mod bridge;
 pub mod clients;
+pub mod connect;
 mod http;
 pub mod paths;
 pub mod policy;
@@ -395,6 +396,28 @@ pub fn mcp_client_revoke(app: AppHandle, db: State<crate::db::Db>, id: String) -
 pub fn mcp_audit_recent(db: State<crate::db::Db>, limit: Option<u32>) -> Result<Vec<audit::Entry>, String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     audit::recent(&conn, limit.unwrap_or(100))
+}
+
+fn active_client(db: &State<crate::db::Db>, id: &str) -> Result<clients::Client, String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    clients::get(&conn, id)?
+        .filter(clients::Client::active)
+        .ok_or_else(|| format!("no paired agent \"{id}\""))
+}
+
+/// Where and how this client's server can be added: each agent's CLI or
+/// config file, whether it's there, and the snippet for doing it by hand.
+#[tauri::command(async)]
+pub fn mcp_connect_targets(db: State<crate::db::Db>, id: String) -> Result<Vec<connect::Target>, String> {
+    let client = active_client(&db, &id)?;
+    connect::targets(&client.id)
+}
+
+/// Adds DevsPro's MCP server, as this client, to an agent's configuration.
+#[tauri::command(async)]
+pub fn mcp_connect(db: State<crate::db::Db>, id: String, agent: connect::Agent) -> Result<String, String> {
+    let client = active_client(&db, &id)?;
+    connect::connect(agent, &client.id)
 }
 
 /// Ask again before `tool` (or every tool, when None) for this agent.

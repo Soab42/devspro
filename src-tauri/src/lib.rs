@@ -499,6 +499,8 @@ pub fn run() {
             mcp::mcp_approval_answer,
             mcp::mcp_quit,
             mcp::mcp_set_paused,
+            mcp::mcp_connect_targets,
+            mcp::mcp_connect,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

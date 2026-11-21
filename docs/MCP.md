@@ -1,0 +1,123 @@
+# MCP server
+
+DevsPro can let AI agents (Claude Code, Codex CLI, Gemini CLI, Cursor, Claude
+Desktop, or anything else that speaks MCP) use its features through
+[Model Context Protocol](https://modelcontextprotocol.io) tool calls. Agents get
+**tools only**: no shell, no database file, no access to DevsPro's code. Every
+tool calls the same Rust function the UI's `invoke()` reaches.
+
+## Using it
+
+1. **MCP Server** page → turn on *Let AI agents use DevsPro*.
+2. **Pair an agent**: give it a name, choose which modules it may use and which
+   kinds of tool. Pairing creates a client with its own token.
+3. **Connect**: DevsPro adds itself to the agent's MCP config (see below), or
+   shows the command / JSON to add by hand.
+4. Restart the agent's session. DevsPro's tools appear; DevsPro itself starts in
+   the background the first time one is called.
+
+## How an agent reaches DevsPro
+
+```
+agent ──stdio──▶ devspro --mcp-stdio --client <id>   (the bridge: no window, no Tauri)
+                   │ answers initialize / server/discover / tools/list itself
+                   │ on tools/call: starts `devspro --background` if needed
+                   ▼ loopback HTTP + bearer token
+                 DevsPro app ── policy gate ── approval ── tool ── audit
+```
+
+- The bridge (`src-tauri/src/modules/mcp/bridge.rs`) is the same executable.
+  It speaks MCP over newline-delimited JSON-RPC, both the legacy `initialize`
+  handshake (2024-11-05 … 2025-11-25) and 2026-07-28 (`server/discover`,
+  `_meta` versions, `resultType`).
+- It answers `tools/list` from the built-in catalog and a **read-only** look at
+  the database, so an agent that never calls a DevsPro tool never starts
+  DevsPro.
+- The app's endpoint (`server.rs`) listens on `127.0.0.1` only, refuses requests
+  with an `Origin` header or a foreign `Host`, and needs a paired client's
+  token. It is DevsPro's own small API (`/v1/health`, `/v1/call`), not MCP.
+
+Files under `<app data>/mcp/`: `settings.json`, `runtime.json` (port and pid of
+the running server), `paused` (agents blocked), `clients/<id>.token`. The
+database keeps only each token's SHA-256 (`mcp_clients`) and the call log
+(`mcp_audit`).
+
+## What an agent may do
+
+Every tool has one **tier**:
+
+| Tier | Meaning | Needs |
+|---|---|---|
+| read | lists, status, logs | — |
+| write | start/stop, settings, easy to undo | — |
+| destructive | delete, flush, kill, restore, overwrite | approval |
+| exec | runs a command, SQL or file content of the agent's own | approval |
+| elevated | goes through the OS administrator prompt | approval (and the prompt) |
+| secret | returns a password | global switch + per-agent grant |
+
+The policy gate (`policy.rs`) checks, in order: the client is active → the
+module is in its scope → the user hasn't switched the module off → the lock
+mode allows it → the tier is granted → approval.
+
+- **Optional modules** (File Manager, Env Diff) are left out of "all modules";
+  an agent only gets them when the user picks them.
+- **Approval** (`approval.rs`): a dialog in the main window with the agent,
+  tool and (redacted) arguments: *Allow once*, *Always allow* (per agent and
+  tool, undoable on the MCP page), *Deny*. No answer in 2 minutes denies it. An
+  OS notification is shown when the window isn't in front.
+- **Lock screen**: by default agents keep working while DevsPro is locked (the
+  lock screen isn't the app's security boundary; see `auth`). Approvals are
+  only shown and answered after unlocking; the lock screen only says how many
+  are waiting. Lock modes: always / after first unlock / never.
+- **Never exposed**: profile and lock-screen commands, saved browser logins,
+  the generic `settings_set`, backup import, updater install, trusting a new
+  SSH host key, interactive terminals, and MCP's own settings and pairing.
+
+## Keeping DevsPro reachable
+
+- With MCP on, closing the window keeps DevsPro in the tray.
+- Tray → **Pause AI agent access** refuses every call and stops the bridge from
+  starting DevsPro. Opening DevsPro yourself lifts it.
+- Tray → **Quit**, when an agent was active in the last 10 minutes, asks:
+  *Quit* (an agent may start DevsPro again), *Quit and block agents*, *Cancel*.
+  On Windows, quitting also stops the nginx DevsPro started.
+- One DevsPro per user (`tauri-plugin-single-instance`, release builds only).
+
+## Connect
+
+`connect.rs` follows each vendor's documentation:
+
+| Agent | How |
+|---|---|
+| Claude Code | `claude mcp add --transport stdio --scope user devspro -- <exe> --mcp-stdio --client <id>` |
+| Codex CLI | `codex mcp add devspro -- <exe> --mcp-stdio --client <id>` |
+| Gemini CLI | `gemini mcp add -s user devspro <exe> -- --mcp-stdio --client <id>` |
+| Cursor | `~/.cursor/mcp.json` → `mcpServers.devspro` (`"type": "stdio"`) |
+| Claude Desktop | `claude_desktop_config.json` → `mcpServers.devspro` |
+
+An existing `devspro` entry is replaced. JSON configs keep every other key; the
+previous file is saved as `<file>.devspro-backup`, and a file that isn't plain
+JSON (comments) is left alone with the snippet shown instead.
+
+Pairings are per machine: backups don't carry them (a token is useless on
+another machine, and so is the executable path).
+
+## Adding a tool
+
+1. Add it to `src-tauri/src/modules/mcp/tools/<module>.rs`: a `Tool` with a
+   lower_snake_case name, a description written for an agent, the frontend
+   module id, a tier, an argument schema (`"additionalProperties": false`) and a
+   handler that calls the module's existing command. Arguments are parsed into
+   a `#[serde(deny_unknown_fields)]` struct with `registry::parse`.
+2. If a command's actions differ in risk, make two tools: a tool has one tier.
+3. Cap big outputs (`tail_lines`, a `limit`). Results over 100 000 characters
+   are cut by the protocol layer anyway.
+4. If the module's page shows state the tool changes, add
+   `useMcpChanged("<module id>", refresh)` to it.
+
+`registry.rs` tests check names, schemas and module ids for every tool.
+
+## Testing by hand
+
+`npx @modelcontextprotocol/inspector <exe> --mcp-stdio --client <id>`, after
+pairing `<id>` on the MCP page.

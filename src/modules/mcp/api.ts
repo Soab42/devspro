@@ -1,0 +1,83 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { McpTier } from "../../app/mcp";
+
+export type LockMode = "always" | "after_first_unlock" | "never";
+
+/** Matches `settings::McpSettings` (snake_case, as saved). */
+export interface McpSettings {
+  enabled: boolean;
+  port: number;
+  lock_mode: LockMode;
+  allow_secrets: boolean;
+}
+
+export interface McpStatus {
+  settings: McpSettings;
+  running: boolean;
+  port: number | null;
+  /** The user blocked agents (tray, or "Quit and block agents"). */
+  paused: boolean;
+}
+
+export interface McpClient {
+  id: string;
+  name: string;
+  /** null: every module except the optional ones. */
+  modules: string[] | null;
+  tiers: McpTier[];
+  alwaysAllow: string[];
+  createdAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+}
+
+export type ConnectAgent = "claude-code" | "codex" | "gemini-cli" | "cursor" | "claude-desktop";
+
+export interface ConnectTarget {
+  agent: ConnectAgent;
+  label: string;
+  /** "cli": the agent's own `mcp add`; "file": DevsPro edits its JSON config. */
+  method: "cli" | "file";
+  available: boolean;
+  location: string | null;
+  snippet: string;
+}
+
+export interface AuditEntry {
+  id: number;
+  at: string;
+  clientId: string;
+  tool: string;
+  arguments: string;
+  outcome: "ok" | "error" | "denied";
+  message: string | null;
+  durationMs: number;
+}
+
+/** Modules an agent gets only when named (matches `clients::OPTIONAL_MODULES`). */
+export const OPTIONAL_MODULES = ["file-manager", "env-diff"];
+
+/** What a newly paired agent may do (matches `Tier::DEFAULT_GRANT`). */
+export const DEFAULT_TIERS: McpTier[] = ["read", "write", "destructive", "exec", "elevated"];
+
+export const getStatus = () => invoke<McpStatus>("mcp_status");
+export const saveSettings = (settings: McpSettings) => invoke<McpStatus>("mcp_settings_set", { settings });
+export const setPaused = (paused: boolean) => invoke<void>("mcp_set_paused", { paused });
+
+export const listClients = () => invoke<McpClient[]>("mcp_clients_list");
+export const pairClient = (name: string, modules: string[] | null, tiers: McpTier[]) =>
+  invoke<McpClient>("mcp_client_pair", { name, modules, tiers });
+export const updateClient = (id: string, modules: string[] | null, tiers: McpTier[]) =>
+  invoke<McpClient>("mcp_client_update", { id, modules, tiers });
+export const revokeClient = (id: string) => invoke<void>("mcp_client_revoke", { id });
+export const forgetAlwaysAllow = (id: string, tool: string | null) =>
+  invoke<McpClient>("mcp_client_forget_always_allow", { id, tool });
+
+export const connectTargets = (id: string) => invoke<ConnectTarget[]>("mcp_connect_targets", { id });
+export const connectAgent = (id: string, agent: ConnectAgent) => invoke<string>("mcp_connect", { id, agent });
+
+export const recentActivity = (limit = 200) => invoke<AuditEntry[]>("mcp_audit_recent", { limit });
+
+/** Pause/resume from the tray changes the status behind the page's back. */
+export const onStatusChanged = (handler: () => void) => listen("mcp://status-changed", () => handler());
