@@ -93,6 +93,7 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
         if !mcp::has_flag(&args, mcp::BACKGROUND_FLAG) {
             tray::show_main_window(app);
+            mcp::on_user_open(app);
         }
     }));
 
@@ -127,6 +128,7 @@ pub fn run() {
             app.manage(memory::MemoryState::default());
             app.manage(cleaner::CleanerState::default());
             app.manage(updater::UpdaterState::default());
+            app.manage(mcp::McpState::default());
             // After the Db and MemoryState it reads are managed. Runs for the
             // life of the process, window open or not.
             memory::watchdog::start(app.handle().clone());
@@ -145,6 +147,7 @@ pub fn run() {
 
             mailcatcher::on_startup(app.handle());
             llm_traces::on_startup(app.handle());
+            mcp::on_startup(app.handle());
 
             if let Some(window) = app.get_webview_window("main") {
                 let app_handle = app.handle().clone();
@@ -479,6 +482,13 @@ pub fn run() {
             updater::updater_check,
             updater::updater_download,
             updater::updater_install,
+            mcp::mcp_status,
+            mcp::mcp_settings_set,
+            mcp::mcp_clients_list,
+            mcp::mcp_client_pair,
+            mcp::mcp_client_update,
+            mcp::mcp_client_revoke,
+            mcp::mcp_audit_recent,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -492,6 +502,7 @@ pub fn run() {
                     ssh::pty::kill_all(&app_handle.state::<ssh::SshState>());
                     remote_desktop::vnc::kill_all(&app_handle.state::<remote_desktop::RemoteDesktopState>());
                     mailcatcher::on_exit(app_handle);
+                    mcp::on_exit(app_handle);
                     nginx::on_exit(app_handle);
                 }
                 // A popped-out terminal window owns its shells; closing the
