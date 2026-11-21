@@ -33,6 +33,10 @@ tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-clipboard-manager = "2"
+# One DevsPro per user. The MCP bridge (`devspro --mcp-stdio`) starts the app in
+# the background when an agent needs it; without this, the user opening DevsPro
+# afterwards would start a second copy on the same database and ports.
+tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.31", features = ["bundled"] }

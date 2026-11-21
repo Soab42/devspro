@@ -20,6 +20,7 @@ use modules::laravel_log;
 use modules::llm_traces;
 use modules::logs;
 use modules::mailcatcher;
+use modules::mcp;
 use modules::memory;
 use modules::nginx_ssl::{apache, ca, laravel, locate, nginx, php_fpm, ports, sites, web_server};
 use modules::processes;
@@ -34,6 +35,17 @@ use modules::tunnel;
 use modules::updater;
 use modules::workers;
 use tauri::{Emitter, Manager};
+
+/// Whether this process was started as an agent's MCP stdio bridge rather
+/// than as the app (see `main.rs`).
+pub fn is_mcp_stdio_launch() -> bool {
+    mcp::has_flag(&std::env::args().collect::<Vec<_>>(), mcp::STDIO_FLAG)
+}
+
+/// Runs the MCP stdio bridge to completion; returns the exit code.
+pub fn run_mcp_bridge() -> i32 {
+    mcp::bridge::run()
+}
 
 #[tauri::command(async)]
 fn elevate_ping(app: tauri::AppHandle) -> Result<String, String> {
@@ -70,7 +82,21 @@ pub fn run() {
     #[cfg(target_os = "linux")]
     tune_webkit_for_gpu();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // First, as the plugin requires. A second launch hands its arguments to
+    // the running copy and exits: the user opening DevsPro brings up the
+    // existing window, while the MCP bridge's `--background` launch (when the
+    // app is already up) changes nothing. Release builds only: a dev build
+    // shares the installed app's identifier, so with this on, `npm run app`
+    // would just focus an installed DevsPro and quit.
+    #[cfg(not(debug_assertions))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        if !mcp::has_flag(&args, mcp::BACKGROUND_FLAG) {
+            tray::show_main_window(app);
+        }
+    }));
+
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         // The terminal copies through this rather than the webview's clipboard,
@@ -109,6 +135,13 @@ pub fn run() {
             updater::start_background_checks(app.handle().clone());
 
             tray::setup(app.handle())?;
+
+            // The main window starts hidden (tauri.conf.json) so that a
+            // `--background` launch — the MCP bridge starting DevsPro for an
+            // agent — never flashes it. Every other launch shows it here.
+            if !mcp::launched_in_background() {
+                tray::show_main_window(app.handle());
+            }
 
             mailcatcher::on_startup(app.handle());
             llm_traces::on_startup(app.handle());
