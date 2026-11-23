@@ -65,6 +65,32 @@ pub fn notify_changed(app: &AppHandle, module: &str) {
     let _ = app.emit(CHANGED_EVENT, Changed { module });
 }
 
+thread_local! {
+    /// The paired client whose call is running on this thread.
+    static CALLER: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` (a tool handler) with `client_id` as the caller `current_caller`
+/// reports. Handlers run on the blocking thread that made the call, so a
+/// thread-local reaches them without every handler taking another argument.
+fn with_caller<T>(client_id: &str, f: impl FnOnce() -> T) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            CALLER.with(|c| *c.borrow_mut() = None);
+        }
+    }
+    CALLER.with(|c| *c.borrow_mut() = Some(client_id.to_string()));
+    let _reset = Reset;
+    f()
+}
+
+/// The paired client (agent) whose tool call is running, for tools that keep
+/// per-agent state (SFTP sessions). None outside a tool call.
+pub fn current_caller() -> Option<String> {
+    CALLER.with(|c| c.borrow().clone())
+}
+
 /// Whether DevsPro has been unlocked since it started, for the "after first
 /// unlock" lock mode. One app per process, so process-wide.
 static UNLOCKED_SINCE_START: AtomicBool = AtomicBool::new(false);
@@ -143,7 +169,7 @@ impl server::Backend for AppBackend {
             locked: !unlocked,
             unlocked_since_start: UNLOCKED_SINCE_START.load(Ordering::Relaxed),
         };
-        let run = || match (tool.handler)(&self.app, arguments.clone()) {
+        let run = || match with_caller(&client.id, || (tool.handler)(&self.app, arguments.clone())) {
             Ok(value) => {
                 audit(audit::Outcome::Ok, None);
                 if !matches!(tool.tier, Tier::Read | Tier::Secret) {
@@ -577,6 +603,15 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_caller_is_set_only_during_a_call_even_if_it_panics() {
+        assert_eq!(current_caller(), None);
+        assert_eq!(with_caller("codex", current_caller), Some("codex".to_string()));
+        assert_eq!(current_caller(), None);
+        let _ = std::panic::catch_unwind(|| with_caller("codex", || panic!("tool crashed")));
+        assert_eq!(current_caller(), None);
     }
 
     #[test]
