@@ -126,7 +126,13 @@ pub fn start(app: AppHandle) {
             let state = app.state::<SshState>();
             let mut warn = Vec::new();
             let mut close = Vec::new();
-            for (session, idle) in super::pty::remote_activity(&state).into_iter().chain(super::sftp::activity(&state)) {
+            // An agent's SFTP sessions aren't the user's to keep or lose:
+            // they time out on their own (see `mcp::tools::sftp`).
+            let sessions = super::pty::remote_activity(&state)
+                .into_iter()
+                .chain(super::sftp::activity(&state))
+                .filter(|(session, _)| !crate::modules::mcp::is_agent_sftp_session(&session.id));
+            for (session, idle) in sessions {
                 match phase(idle, limit) {
                     Phase::Fresh => warned.retain(|id| id != &session.id),
                     Phase::Warn if !warned.contains(&session.id) => {
@@ -157,6 +163,7 @@ pub fn start(app: AppHandle) {
 /// Stay connected: the named sessions count as just used.
 #[tauri::command(async)]
 pub fn remote_keep_alive(state: State<SshState>, ids: Vec<String>) {
+    let ids: Vec<String> = ids.into_iter().filter(|id| !crate::modules::mcp::is_agent_sftp_session(id)).collect();
     super::pty::touch(&state, &ids);
     super::sftp::touch(&state, &ids);
 }

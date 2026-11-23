@@ -112,6 +112,7 @@ export default function HostsTab({
         <>
           <Badge tone="neutral">{AUTH_LABEL[h.auth]}</Badge>
           {h.has_saved_password && <Badge tone="success">saved</Badge>}
+          {!h.mcp_allowed && <Badge tone="neutral">no agents</Badge>}
         </>
       ),
     },

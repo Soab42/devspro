@@ -23,6 +23,16 @@ CREATE TABLE ssh_hosts (
 );
 "#;
 
+/// Whether AI agents (MCP) may connect to the host. On for every host,
+/// existing ones included: the MCP page's global switch is the coarse
+/// control, this the per-server one.
+pub const MIGRATION_SSH_HOSTS_MCP_ALLOWED: &str =
+    "ALTER TABLE ssh_hosts ADD COLUMN mcp_allowed INTEGER NOT NULL DEFAULT 1;";
+
+fn yes() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SshHost {
     pub id: String,
@@ -38,14 +48,17 @@ pub struct SshHost {
     /// A remembered password exists for this host (see `passwords.rs`).
     #[serde(default)]
     pub has_saved_password: bool,
+    /// AI agents may connect to this host through DevsPro's MCP server.
+    #[serde(default = "yes")]
+    pub mcp_allowed: bool,
 }
 
 pub const AUTH_KINDS: [&str; 3] = ["agent", "key", "password"];
 
-const COLUMNS: &str = "id, name, host, port, username, auth, key_path, created_at";
+const COLUMNS: &str = "id, name, host, port, username, auth, key_path, created_at, mcp_allowed";
 
 /// COLUMNS plus whether a password is remembered, for reads.
-const SELECT_COLUMNS: &str = "id, name, host, port, username, auth, key_path, created_at,      EXISTS (SELECT 1 FROM ssh_saved_passwords p WHERE p.host_id = ssh_hosts.id)";
+const SELECT_COLUMNS: &str = "id, name, host, port, username, auth, key_path, created_at, mcp_allowed,      EXISTS (SELECT 1 FROM ssh_saved_passwords p WHERE p.host_id = ssh_hosts.id)";
 
 fn row_to_host(row: &rusqlite::Row) -> rusqlite::Result<SshHost> {
     Ok(SshHost {
@@ -57,7 +70,8 @@ fn row_to_host(row: &rusqlite::Row) -> rusqlite::Result<SshHost> {
         auth: row.get(5)?,
         key_path: row.get(6)?,
         created_at: row.get(7)?,
-        has_saved_password: row.get(8)?,
+        mcp_allowed: row.get(8)?,
+        has_saved_password: row.get(9)?,
     })
 }
 
@@ -138,6 +152,9 @@ pub fn ssh_hosts_list(db: State<crate::db::Db>) -> Result<Vec<SshHost>, String> 
 
 /// Insert when `id` is absent, update when present — one command, because the
 /// form is the same either way and the UI shouldn't have to care.
+/// `mcp_allowed` left out keeps what an existing host has, and is on for a
+/// new one, so callers that predate it (and agents, which may not change it)
+/// never flip it.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn ssh_hosts_save(
@@ -149,14 +166,15 @@ pub fn ssh_hosts_save(
     username: String,
     auth: String,
     key_path: Option<String>,
+    mcp_allowed: Option<bool>,
 ) -> Result<SshHost, String> {
     let input = validate(&name, &host, port, &username, &auth, key_path.as_deref())?;
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     match id {
         Some(id) => {
-            find(&conn, &id)?;
+            let existing = find(&conn, &id)?;
             conn.execute(
-                "UPDATE ssh_hosts SET name = ?1, host = ?2, port = ?3, username = ?4, auth = ?5, key_path = ?6 WHERE id = ?7",
+                "UPDATE ssh_hosts SET name = ?1, host = ?2, port = ?3, username = ?4, auth = ?5, key_path = ?6, mcp_allowed = ?7 WHERE id = ?8",
                 (
                     &input.name,
                     &input.host,
@@ -164,6 +182,7 @@ pub fn ssh_hosts_save(
                     &input.username,
                     &input.auth,
                     &input.key_path,
+                    mcp_allowed.unwrap_or(existing.mcp_allowed),
                     &id,
                 ),
             )
@@ -181,9 +200,10 @@ pub fn ssh_hosts_save(
                 key_path: input.key_path,
                 created_at: chrono::Utc::now().to_rfc3339(),
                 has_saved_password: false,
+                mcp_allowed: mcp_allowed.unwrap_or(true),
             };
             conn.execute(
-                &format!("INSERT INTO ssh_hosts ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"),
+                &format!("INSERT INTO ssh_hosts ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"),
                 (
                     &record.id,
                     &record.name,
@@ -193,6 +213,7 @@ pub fn ssh_hosts_save(
                     &record.auth,
                     &record.key_path,
                     &record.created_at,
+                    record.mcp_allowed,
                 ),
             )
             .map_err(|e| e.to_string())?;
@@ -253,14 +274,31 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         crate::db::migrate(&conn).unwrap();
         conn.execute(
-            &format!("INSERT INTO ssh_hosts ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"),
-            ("id-1", "Box", "10.0.0.5", 2222_i64, "root", "password", Option::<String>::None, "now"),
+            &format!("INSERT INTO ssh_hosts ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"),
+            ("id-1", "Box", "10.0.0.5", 2222_i64, "root", "password", Option::<String>::None, "now", false),
         )
         .unwrap();
         let all = list(&conn).unwrap();
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].port, 2222);
+        assert!(!all[0].mcp_allowed);
         assert_eq!(find(&conn, "id-1").unwrap().name, "Box");
         assert!(find(&conn, "missing").is_err());
+    }
+
+    #[test]
+    fn hosts_saved_before_the_agent_flag_let_agents_in() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&conn).unwrap();
+        // A row written without the column, as every host before it was.
+        conn.execute(
+            "INSERT INTO ssh_hosts (id, name, host, port, username, auth, created_at) VALUES ('old', 'Old', 'h', 22, 'u', 'agent', 'now')",
+            [],
+        )
+        .unwrap();
+        assert!(find(&conn, "old").unwrap().mcp_allowed);
+        // And a host from a backup made before it.
+        let json = r#"{"id":"1","name":"n","host":"h","port":22,"username":"u","auth":"agent","key_path":null,"created_at":"x"}"#;
+        assert!(serde_json::from_str::<SshHost>(json).unwrap().mcp_allowed);
     }
 }

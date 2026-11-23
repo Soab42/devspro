@@ -222,6 +222,23 @@ pub fn join_remote(dir: &str, name: &str) -> String {
     }
 }
 
+/// A child of a remote folder. Remote paths always use `/`: `Path::join`,
+/// and ssh2's `readdir` which uses it, put a `\` in on Windows. ssh2 turns
+/// it back into `/` on the wire, so transfers worked, but errors and a zip's
+/// `skipped` list named paths like `/srv/app\logs`.
+fn remote_child(dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
+    PathBuf::from(join_remote(&dir.to_string_lossy(), &name.to_string_lossy()))
+}
+
+/// `readdir`, with each child's path rebuilt by `remote_child`.
+fn read_remote_dir(sftp: &Sftp, dir: &Path) -> Result<Vec<(PathBuf, ssh2::FileStat)>, ssh2::Error> {
+    Ok(sftp
+        .readdir(dir)?
+        .into_iter()
+        .filter_map(|(path, stat)| Some((remote_child(dir, path.file_name()?), stat)))
+        .collect())
+}
+
 pub fn entry_from_stat(dir: &str, name: &str, stat: &ssh2::FileStat) -> SftpEntry {
     SftpEntry {
         name: name.to_string(),
@@ -436,8 +453,7 @@ trait RemoteTree {
 
 impl RemoteTree for Sftp {
     fn children(&self, dir: &Path) -> Result<Vec<(PathBuf, bool)>, String> {
-        let list = self
-            .readdir(dir)
+        let list = read_remote_dir(self, dir)
             .map_err(|e| format!("could not list {}: {}", dir.display(), e.message()))?;
         Ok(list.into_iter().map(|(path, stat)| (path, stat.is_dir())).collect())
     }
@@ -585,13 +601,13 @@ fn copy_tree(sftp: &Sftp, from: &Path, to: &Path, depth: usize) -> Result<(), St
     if stat.is_dir() {
         sftp.mkdir(to, (mode & 0o777) as i32)
             .map_err(|e| format!("could not create {}: {}", to.display(), e.message()))?;
-        let children = sftp.readdir(from).map_err(|e| format!("could not list {shown}: {}", e.message()))?;
+        let children = read_remote_dir(sftp, from).map_err(|e| format!("could not list {shown}: {}", e.message()))?;
         for (child, _) in children {
             let Some(name) = child.file_name() else { continue };
             if name == "." || name == ".." {
                 continue;
             }
-            copy_tree(sftp, &child, &to.join(name), depth + 1)?;
+            copy_tree(sftp, &child, &remote_child(to, name), depth + 1)?;
         }
         return Ok(());
     }
@@ -744,9 +760,7 @@ fn remote_tree_size(s: &SftpSession, remote: &Path) -> Result<u64, String> {
     if !stat.is_dir() {
         return Ok(stat.size.unwrap_or(0));
     }
-    let children = s
-        .sftp
-        .readdir(remote)
+    let children = read_remote_dir(&s.sftp, remote)
         .map_err(|e| format!("could not list {}: {}", remote.display(), e.message()))?;
     let mut total = 0u64;
     for (child, _) in children {
@@ -789,9 +803,7 @@ fn download_tree(s: &SftpSession, remote: &Path, local: &Path, progress: &mut Pr
         return download_file(s, remote, local, progress);
     }
     std::fs::create_dir_all(local).map_err(|e| format!("could not create {}: {e}", local.display()))?;
-    let children = s
-        .sftp
-        .readdir(remote)
+    let children = read_remote_dir(&s.sftp, remote)
         .map_err(|e| format!("could not list {}: {}", remote.display(), e.message()))?;
     let mut total = 0u64;
     for (child, _) in children {
@@ -826,7 +838,7 @@ fn upload_tree(s: &SftpSession, local: &Path, remote: &Path, progress: &mut Prog
     let mut total = 0u64;
     for entry in read.filter_map(|r| r.ok()) {
         let name = entry.file_name();
-        total += upload_tree(s, &entry.path(), &remote.join(name), progress)?;
+        total += upload_tree(s, &entry.path(), &remote_child(remote, &name), progress)?;
     }
     Ok(total)
 }
@@ -990,7 +1002,7 @@ fn zip_tree<W: Write + Seek>(
             }
         });
     }
-    let children = match s.sftp.readdir(remote) {
+    let children = match read_remote_dir(&s.sftp, remote) {
         Ok(children) => children,
         Err(e) => {
             skip(e.message().to_string());
@@ -1239,6 +1251,19 @@ mod tests {
         assert!(!all.contains_key(Path::new("/site/app")), "the link itself is removed");
         assert!(all.contains_key(Path::new("/site/app/x")), "nothing behind the link was touched");
         assert!(all.contains_key(Path::new("/other/keep")));
+    }
+
+    #[test]
+    fn remote_children_always_join_with_a_slash() {
+        let child = remote_child(Path::new("/srv/app"), std::ffi::OsStr::new("logs"));
+        assert_eq!(child.to_str(), Some("/srv/app/logs"));
+        let grandchild = remote_child(&child, std::ffi::OsStr::new("today.log"));
+        assert_eq!(grandchild.to_str(), Some("/srv/app/logs/today.log"));
+        assert_eq!(remote_child(Path::new("/"), std::ffi::OsStr::new("etc")).to_str(), Some("/etc"));
+        // What `Path::join` did on Windows, for contrast.
+        if cfg!(windows) {
+            assert_eq!(Path::new("/srv/app").join("logs").to_str(), Some(r"/srv/app\logs"));
+        }
     }
 
     #[test]

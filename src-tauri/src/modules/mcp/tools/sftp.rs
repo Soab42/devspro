@@ -2,40 +2,156 @@
 //! `sftp_connect` and works through the id it gets back. The sessions the
 //! user has open in DevsPro (SFTP tabs, the Terminal's file browser) live in
 //! the same map, so every tool here only accepts ids that `sftp_connect` gave
-//! an agent: an agent can neither use nor close a session of the user's.
+//! the calling agent: an agent can neither use nor close a session of the
+//! user's, or of another agent's.
+//!
+//! Agent sessions stay out of the user's way: the idle timeout's warning
+//! never names them (`is_agent_session`); instead they close after
+//! `AGENT_IDLE` without a call, or when their agent is revoked. Every call
+//! also checks that the user still lets agents reach that server
+//! (`ssh::check_remote`).
 //!
 //! Trusting a new host key is left out on purpose (`sftp_trust_host`): a
 //! person verifies it, by connecting once in DevsPro.
 
 use super::super::registry::{done, parse, to_value, Tier, Tool};
-use super::ssh::explain_connect_error;
+use super::ssh::{check_remote, explain_connect_error};
+use crate::modules::mcp::current_caller;
 use crate::modules::ssh::{sftp, stats};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Mutex;
-use tauri::Manager;
+use std::sync::{Mutex, Once};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager};
 
-/// Sessions opened through `sftp_connect` by any agent, until `sftp_disconnect`.
-static AGENT_SESSIONS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// A session `sftp_connect` opened for an agent.
+struct AgentSession {
+    /// The paired client that opened it; no other may use it.
+    owner: String,
+    /// The saved host, to check on every call that agents may still use it.
+    host_id: String,
+    /// When the owner last started or finished a call on it.
+    last_call: Instant,
+    /// Calls on it still running: a long transfer is not idleness.
+    busy: usize,
+}
+
+/// Session id -> its agent session, until `sftp_disconnect`, the idle sweep
+/// or revoking the agent.
+static AGENT_SESSIONS: Mutex<BTreeMap<String, AgentSession>> = Mutex::new(BTreeMap::new());
+
+/// An agent session nobody has called for this long is closed.
+const AGENT_IDLE: Duration = Duration::from_secs(10 * 60);
+/// How often the sweep looks.
+const SWEEP_EVERY: Duration = Duration::from_secs(30);
+
+/// Whether `session` belongs to an agent rather than the user, so the idle
+/// timeout leaves it alone (agent sessions have their own, `AGENT_IDLE`).
+pub fn is_agent_session(session: &str) -> bool {
+    AGENT_SESSIONS.lock().is_ok_and(|map| map.contains_key(session))
+}
+
+/// A call on an agent session, for as long as it runs.
+struct InUse {
+    session: String,
+    host_id: String,
+}
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        if let Ok(mut map) = AGENT_SESSIONS.lock() {
+            if let Some(s) = map.get_mut(&self.session) {
+                s.busy = s.busy.saturating_sub(1);
+                s.last_call = Instant::now();
+            }
+        }
+    }
+}
+
+/// A session `caller` opened, and nothing else: an unknown id and another
+/// agent's get the same answer, so ids are no use outside their agent.
+fn claim_as(caller: Option<&str>, session: &str) -> Result<InUse, String> {
+    let mut map = AGENT_SESSIONS.lock().map_err(|e| e.to_string())?;
+    match map.get_mut(session) {
+        Some(s) if Some(s.owner.as_str()) == caller => {
+            s.busy += 1;
+            s.last_call = Instant::now();
+            Ok(InUse { session: session.to_string(), host_id: s.host_id.clone() })
+        }
+        _ => Err(format!(
+            "{session} is not an SFTP session you opened: call sftp_connect first and use the session id it \
+             returns (sessions the user or other agents opened are not available)"
+        )),
+    }
+}
+
+/// The calling agent's session, while the user still lets agents reach its
+/// server. Kept for the length of the call.
+fn agent_session(app: &AppHandle, session: &str) -> Result<InUse, String> {
+    let in_use = claim_as(current_caller().as_deref(), session)?;
+    check_remote(app, &in_use.host_id)?;
+    Ok(in_use)
+}
+
+/// Takes out of the map the sessions idle past `AGENT_IDLE` at `now`.
+fn take_idle(map: &mut BTreeMap<String, AgentSession>, now: Instant) -> Vec<String> {
+    let idle: Vec<String> = map
+        .iter()
+        .filter(|(_, s)| s.busy == 0 && now.saturating_duration_since(s.last_call) >= AGENT_IDLE)
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in &idle {
+        map.remove(id);
+    }
+    idle
+}
+
+/// Takes out of the map every session `owner` opened.
+fn take_owned_by(map: &mut BTreeMap<String, AgentSession>, owner: &str) -> Vec<String> {
+    let owned: Vec<String> = map.iter().filter(|(_, s)| s.owner == owner).map(|(id, _)| id.clone()).collect();
+    for id in &owned {
+        map.remove(id);
+    }
+    owned
+}
+
+fn close(app: &AppHandle, sessions: Vec<String>) {
+    for session in sessions {
+        let _ = sftp::sftp_disconnect(app.state(), session);
+    }
+}
+
+/// Closes every session `client_id` opened: it was revoked.
+pub fn close_sessions_of(app: &AppHandle, client_id: &str) {
+    let owned = match AGENT_SESSIONS.lock() {
+        Ok(mut map) => take_owned_by(&mut map, client_id),
+        Err(_) => return,
+    };
+    close(app, owned);
+}
+
+/// Starts, once, the thread that closes agent sessions left idle. The first
+/// `sftp_connect` starts it, so an app where no agent uses SFTP runs none.
+fn start_sweep(app: &AppHandle) {
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| {
+        let app = app.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(SWEEP_EVERY);
+            let idle = match AGENT_SESSIONS.lock() {
+                Ok(mut map) => take_idle(&mut map, Instant::now()),
+                Err(_) => continue,
+            };
+            close(&app, idle);
+        });
+    });
+}
 
 /// Most of a file `sftp_read_file` returns, so one call can't fill the
 /// agent's context. Bigger files are refused; download them instead.
 const MAX_READ_BYTES: u64 = 256 * 1024;
-
-/// An id this or another agent got from `sftp_connect`, and nothing else.
-fn agent_session(session: &str) -> Result<(), String> {
-    let owned = AGENT_SESSIONS.lock().map_err(|e| e.to_string())?.contains(session);
-    if owned {
-        Ok(())
-    } else {
-        Err(format!(
-            "no agent SFTP session {session}: call sftp_connect first and use the session id it returns \
-             (sessions the user opened in DevsPro are not available to agents)"
-        ))
-    }
-}
 
 /// A connection the watcher or the idle timeout gave up on fails every call
 /// with `SFTP_DROPPED:<why>`; say what to do about it.
@@ -307,24 +423,29 @@ pub fn tools() -> Vec<Tool> {
                           already trusts: for a new host the user must connect once in DevsPro first. A \
                           password host uses its remembered password unless you pass one. The session is the \
                           agent's own, separate from any the user has open; close it with sftp_disconnect \
-                          when done.",
+                          when done. A session you make no call on for 10 minutes is closed for you: \
+                          connect again after that. Refused for a server the user doesn't let agents use.",
             module: "sftp",
             tier: Tier::Read,
             input_schema: connect_schema,
             handler: |app, args| {
                 let a: ConnectArgs = parse(args)?;
+                let owner = current_caller().ok_or("no agent is making this call")?;
+                check_remote(app, &a.host_id)?;
                 // `remember` stays off: a password an agent passes is used once, never stored.
                 let session = sftp::sftp_connect(
                     app.clone(),
                     app.state(),
                     app.state(),
-                    a.host_id,
+                    a.host_id.clone(),
                     a.password,
                     a.passphrase,
                     Some(false),
                 )
                 .map_err(explain_connect_error)?;
-                AGENT_SESSIONS.lock().map_err(|e| e.to_string())?.insert(session.clone());
+                let record = AgentSession { owner, host_id: a.host_id, last_call: Instant::now(), busy: 0 };
+                AGENT_SESSIONS.lock().map_err(|e| e.to_string())?.insert(session.clone(), record);
+                start_sweep(app);
                 let home = sftp::sftp_home(app.state(), session.clone()).ok();
                 Ok(json!({ "session": session, "home": home }))
             },
@@ -339,7 +460,9 @@ pub fn tools() -> Vec<Tool> {
             input_schema: session_only,
             handler: |app, args| {
                 let a: SessionArgs = parse(args)?;
-                agent_session(&a.session)?;
+                // Closing is always allowed, even on a server the user has
+                // since closed to agents.
+                let _in_use = claim_as(current_caller().as_deref(), &a.session)?;
                 sftp::sftp_disconnect(app.state(), a.session.clone())?;
                 AGENT_SESSIONS.lock().map_err(|e| e.to_string())?.remove(&a.session);
                 Ok(done("session closed"))
@@ -354,7 +477,7 @@ pub fn tools() -> Vec<Tool> {
             input_schema: session_only,
             handler: |app, args| {
                 let a: SessionArgs = parse(args)?;
-                agent_session(&a.session)?;
+                let _in_use = agent_session(app, &a.session)?;
                 sftp::sftp_home(app.state(), a.session).map(Value::String).map_err(explain)
             },
         },
@@ -368,7 +491,7 @@ pub fn tools() -> Vec<Tool> {
             input_schema: list_schema,
             handler: |app, args| {
                 let a: PathArgs = parse(args)?;
-                agent_session(&a.session)?;
+                let _in_use = agent_session(app, &a.session)?;
                 sftp::sftp_list(app.state(), a.session, a.path).map_err(explain).and_then(to_value)
             },
         },
@@ -382,7 +505,7 @@ pub fn tools() -> Vec<Tool> {
             input_schema: read_schema,
             handler: |app, args| {
                 let a: PathArgs = parse(args)?;
-                agent_session(&a.session)?;
+                let _in_use = agent_session(app, &a.session)?;
                 // Sized first from the parent's listing, so a huge file isn't
                 // pulled over the network only to be refused.
                 let (dir, name) = split_remote(&a.path);
@@ -419,7 +542,7 @@ pub fn tools() -> Vec<Tool> {
             input_schema: mkdir_schema,
             handler: |app, args| {
                 let a: PathArgs = parse(args)?;
-                agent_session(&a.session)?;
+                let _in_use = agent_session(app, &a.session)?;
                 sftp::sftp_mkdir(app.state(), a.session, a.path).map(|_| done("folder created")).map_err(explain)
             },
         },
@@ -435,7 +558,7 @@ pub fn tools() -> Vec<Tool> {
             input_schema: relocate_schema,
             handler: |app, args| {
                 let a: RelocateArgs = parse(args)?;
-                agent_session(&a.session)?;
+                let _in_use = agent_session(app, &a.session)?;
                 let (session, from, to) = (a.session, a.from, a.to);
                 match a.action {
                     Relocate::Rename => sftp::sftp_rename(app.state(), session, from, to),
@@ -456,7 +579,7 @@ pub fn tools() -> Vec<Tool> {
             input_schema: delete_schema,
             handler: |app, args| {
                 let a: DeleteArgs = parse(args)?;
-                agent_session(&a.session)?;
+                let _in_use = agent_session(app, &a.session)?;
                 sftp::sftp_delete(app.state(), a.session, a.path, Some(a.recursive))
                     .map(|_| done("deleted"))
                     .map_err(explain)
@@ -472,7 +595,7 @@ pub fn tools() -> Vec<Tool> {
             input_schema: download_schema,
             handler: |app, args| {
                 let a: DownloadArgs = parse(args)?;
-                agent_session(&a.session)?;
+                let _in_use = agent_session(app, &a.session)?;
                 fresh_local(&a.local)?;
                 sftp::sftp_download(app.clone(), app.state(), a.session, a.remote, a.local.clone(), None)
                     .map(|bytes| json!({ "bytes": bytes, "local": a.local }))
@@ -490,7 +613,7 @@ pub fn tools() -> Vec<Tool> {
             input_schema: download_zip_schema,
             handler: |app, args| {
                 let a: DownloadZipArgs = parse(args)?;
-                agent_session(&a.session)?;
+                let _in_use = agent_session(app, &a.session)?;
                 if a.remotes.is_empty() {
                     return Err("remotes must name at least one remote path".to_string());
                 }
@@ -511,7 +634,7 @@ pub fn tools() -> Vec<Tool> {
             input_schema: upload_schema,
             handler: |app, args| {
                 let a: UploadArgs = parse(args)?;
-                agent_session(&a.session)?;
+                let _in_use = agent_session(app, &a.session)?;
                 absolute(&a.local)?;
                 sftp::sftp_upload(app.clone(), app.state(), a.session, a.local, a.remote.clone(), None)
                     .map(|bytes| json!({ "bytes": bytes, "remote": a.remote }))
@@ -529,7 +652,7 @@ pub fn tools() -> Vec<Tool> {
             input_schema: write_schema,
             handler: |app, args| {
                 let a: WriteArgs = parse(args)?;
-                agent_session(&a.session)?;
+                let _in_use = agent_session(app, &a.session)?;
                 sftp::sftp_write_file(app.state(), a.session, a.path, a.contents)
                     .map(|message| done(&message))
                     .map_err(explain)
@@ -547,7 +670,7 @@ pub fn tools() -> Vec<Tool> {
             input_schema: session_only,
             handler: |app, args| {
                 let a: SessionArgs = parse(args)?;
-                agent_session(&a.session)?;
+                let _in_use = agent_session(app, &a.session)?;
                 stats::term_host_stats(app.state(), Some(a.session)).map_err(explain).and_then(to_value)
             },
         },
@@ -573,11 +696,56 @@ mod tests {
         assert_eq!(cut("héllo", 3), "hé");
     }
 
+    fn record(owner: &str, last_call: Instant) -> AgentSession {
+        AgentSession { owner: owner.into(), host_id: "host".into(), last_call, busy: 0 }
+    }
+
     #[test]
-    fn only_agent_sessions_are_accepted() {
-        assert!(agent_session("not-an-agent-session").is_err());
-        AGENT_SESSIONS.lock().unwrap().insert("agent-test".to_string());
-        assert!(agent_session("agent-test").is_ok());
-        AGENT_SESSIONS.lock().unwrap().remove("agent-test");
+    fn an_agent_can_use_only_the_sessions_it_opened() {
+        AGENT_SESSIONS.lock().unwrap().insert("own-test".into(), record("codex", Instant::now()));
+        assert!(claim_as(Some("codex"), "own-test").is_ok());
+        let other = claim_as(Some("claude"), "own-test").err().unwrap();
+        let unknown = claim_as(Some("claude"), "no-such-session").err().unwrap();
+        // Another agent's session reads exactly like one that doesn't exist.
+        assert_eq!(other.replace("own-test", "X"), unknown.replace("no-such-session", "X"));
+        assert!(claim_as(None, "own-test").is_err());
+        assert!(is_agent_session("own-test"));
+        assert!(!is_agent_session("a-user-session"));
+        AGENT_SESSIONS.lock().unwrap().remove("own-test");
+    }
+
+    #[test]
+    fn a_call_keeps_its_session_busy_until_it_ends() {
+        let long_ago = Instant::now() - AGENT_IDLE * 2;
+        AGENT_SESSIONS.lock().unwrap().insert("busy-test".into(), record("codex", long_ago));
+        let in_use = claim_as(Some("codex"), "busy-test").unwrap();
+        assert_eq!(AGENT_SESSIONS.lock().unwrap()["busy-test"].busy, 1);
+        drop(in_use);
+        let mut map = AGENT_SESSIONS.lock().unwrap();
+        assert_eq!(map["busy-test"].busy, 0);
+        assert!(map["busy-test"].last_call > long_ago);
+        map.remove("busy-test");
+    }
+
+    #[test]
+    fn sessions_idle_ten_minutes_are_taken_unless_a_call_is_running() {
+        let now = Instant::now();
+        let mut map = BTreeMap::new();
+        map.insert("fresh".to_string(), record("a", now - Duration::from_secs(9 * 60)));
+        map.insert("stale".to_string(), record("a", now - AGENT_IDLE));
+        map.insert("working".to_string(), AgentSession { busy: 1, ..record("a", now - AGENT_IDLE * 3) });
+        assert_eq!(take_idle(&mut map, now), vec!["stale".to_string()]);
+        assert_eq!(map.keys().collect::<Vec<_>>(), ["fresh", "working"]);
+    }
+
+    #[test]
+    fn revoking_an_agent_takes_its_sessions_only() {
+        let now = Instant::now();
+        let mut map = BTreeMap::new();
+        map.insert("a1".to_string(), record("revoked", now));
+        map.insert("a2".to_string(), record("revoked", now));
+        map.insert("b1".to_string(), record("kept", now));
+        assert_eq!(take_owned_by(&mut map, "revoked"), vec!["a1".to_string(), "a2".to_string()]);
+        assert_eq!(map.keys().collect::<Vec<_>>(), ["b1"]);
     }
 }

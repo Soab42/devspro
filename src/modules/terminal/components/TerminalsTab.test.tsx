@@ -61,6 +61,7 @@ const host: SshHost = {
   key_path: KEY,
   created_at: "",
   has_saved_password: false,
+  mcp_allowed: true,
 };
 
 beforeEach(() => {

@@ -37,6 +37,7 @@ fn later_migrations() -> Vec<&'static str> {
         crate::modules::ssh::passwords::MIGRATION_SSH_PASSWORDS,
         crate::modules::mcp::clients::MIGRATION_MCP,
         crate::modules::mcp::clients::MIGRATION_MCP_ALWAYS_ALLOW,
+        crate::modules::ssh::hosts::MIGRATION_SSH_HOSTS_MCP_ALLOWED,
     ]
 }
 

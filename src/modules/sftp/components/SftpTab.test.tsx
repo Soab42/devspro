@@ -22,6 +22,7 @@ const host: SshHost = {
   key_path: null,
   created_at: "",
   has_saved_password: false,
+  mcp_allowed: true,
 };
 
 const file = (dir: string, name: string, is_dir = false): SftpEntry => ({

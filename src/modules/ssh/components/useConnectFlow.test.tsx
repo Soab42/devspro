@@ -21,6 +21,7 @@ const host = (id: string, auth: SshHost["auth"], key_path: string | null): SshHo
   key_path,
   created_at: "",
   has_saved_password: false,
+  mcp_allowed: true,
 });
 
 const HOSTS = [host("keyed", "key", KEY), host("agent", "agent", null)];

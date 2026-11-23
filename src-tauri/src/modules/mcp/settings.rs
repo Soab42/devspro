@@ -34,11 +34,21 @@ pub struct McpSettings {
     /// Tools that return passwords and other credentials. Each client must
     /// also be granted the secret tier.
     pub allow_secrets: bool,
+    /// Tools that reach a remote server (SFTP sessions, installing a key
+    /// over SSH). On by default; each saved host can also be closed to
+    /// agents on its own (`ssh_hosts.mcp_allowed`).
+    pub allow_remote_servers: bool,
 }
 
 impl Default for McpSettings {
     fn default() -> Self {
-        McpSettings { enabled: false, port: 4319, lock_mode: LockMode::Always, allow_secrets: false }
+        McpSettings {
+            enabled: false,
+            port: 4319,
+            lock_mode: LockMode::Always,
+            allow_secrets: false,
+            allow_remote_servers: true,
+        }
     }
 }
 
@@ -72,7 +82,13 @@ mod tests {
     #[test]
     fn round_trips_and_fills_new_fields_with_defaults() {
         let dir = std::env::temp_dir().join(format!("devspro-mcp-settings-rt-{}", std::process::id()));
-        let settings = McpSettings { enabled: true, port: 5000, lock_mode: LockMode::Never, allow_secrets: true };
+        let settings = McpSettings {
+            enabled: true,
+            port: 5000,
+            lock_mode: LockMode::Never,
+            allow_secrets: true,
+            allow_remote_servers: false,
+        };
         save(&dir, &settings).unwrap();
         assert_eq!(load(&dir), settings);
         // A file from an older build lacks later fields.
@@ -81,6 +97,7 @@ mod tests {
         assert!(old.enabled);
         assert_eq!(old.port, 4319);
         assert_eq!(old.lock_mode, LockMode::Always);
+        assert!(old.allow_remote_servers, "remote servers stay reachable for settings saved before the switch");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

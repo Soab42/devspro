@@ -1,12 +1,63 @@
 //! The SSH module: saved hosts, keys in `~/.ssh`, and the checks around them.
 //! Nothing here returns a private key or a stored password: hosts carry only
 //! whether a password is remembered, keys only their public half.
+//!
+//! The user decides which servers agents may reach: the MCP page's switch
+//! for all of them, and each saved host's own flag on the SSH page
+//! (`check_remote`). Tools that only touch this machine (keys, ~/.ssh/config,
+//! the host list) don't reach a server, so neither applies to them, except
+//! that an agent can't edit, delete or forget the password of a host the
+//! user closed to agents.
 
 use super::super::registry::{done, no_arguments, parse, to_value, Tier, Tool};
+use crate::modules::mcp::settings;
 use crate::modules::ssh::{config, hosts, key_perms, keys, passwords};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tauri::Manager;
+use tauri::{AppHandle, Manager};
+
+const REMOTE_OFF: &str = "The user doesn't allow agents to reach remote servers (SSH, SFTP); they can change it \
+                          on DevsPro's MCP Server page";
+
+/// Whether the user lets agents use `host`'s server.
+fn host_policy(host: &hosts::SshHost) -> Result<(), String> {
+    if host.mcp_allowed {
+        Ok(())
+    } else {
+        Err(format!(
+            "The user doesn't allow agents to use server {} ({}); they can change it on DevsPro's SSH page",
+            host.name, host.host
+        ))
+    }
+}
+
+/// The MCP page's switch for every remote server, then the host's own flag.
+fn remote_policy(allow_remote_servers: bool, host: Option<&hosts::SshHost>) -> Result<(), String> {
+    if !allow_remote_servers {
+        return Err(REMOTE_OFF.to_string());
+    }
+    // A host that doesn't exist: the tool's own lookup says so.
+    host.map_or(Ok(()), host_policy)
+}
+
+fn saved_host(app: &AppHandle, host_id: &str) -> Option<hosts::SshHost> {
+    let db = app.state::<crate::db::Db>();
+    let conn = db.0.lock().ok()?;
+    hosts::find(&conn, host_id).ok()
+}
+
+/// Before an agent reaches the server behind a saved host, and on every
+/// call on a session to it (the user can change their mind meanwhile).
+pub(super) fn check_remote(app: &AppHandle, host_id: &str) -> Result<(), String> {
+    let allowed = settings::load(&super::super::app_data(app)?).allow_remote_servers;
+    remote_policy(allowed, saved_host(app, host_id).as_ref())
+}
+
+/// Before an agent changes a saved host's record: not one the user closed
+/// to agents, which it could otherwise repoint or reopen.
+fn check_host_record(app: &AppHandle, host_id: &str) -> Result<(), String> {
+    saved_host(app, host_id).as_ref().map_or(Ok(()), host_policy)
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -204,7 +255,8 @@ pub fn tools() -> Vec<Tool> {
             description: "The SSH hosts saved in DevsPro: id, name, address, port, username, how it logs in \
                           (agent / key / password), the key file for key hosts, and whether a password is \
                           remembered (the password itself is never returned). The id is what ssh_* and sftp_* \
-                          tools take as host_id.",
+                          tools take as host_id. mcp_allowed false: the user doesn't let agents use that \
+                          server, so connecting to it (or changing it) is refused.",
             module: "ssh",
             tier: Tier::Read,
             input_schema: no_arguments,
@@ -221,6 +273,9 @@ pub fn tools() -> Vec<Tool> {
             input_schema: save_host_schema,
             handler: |app, args| {
                 let a: SaveHostArgs = parse(args)?;
+                if let Some(id) = &a.id {
+                    check_host_record(app, id)?;
+                }
                 hosts::ssh_hosts_save(
                     app.state(),
                     a.id,
@@ -230,6 +285,8 @@ pub fn tools() -> Vec<Tool> {
                     a.username,
                     a.auth,
                     a.key_path,
+                    // Only the user sets whether agents may use a host.
+                    None,
                 )
                 .and_then(to_value)
             },
@@ -244,6 +301,7 @@ pub fn tools() -> Vec<Tool> {
             input_schema: host_id_only,
             handler: |app, args| {
                 let a: HostIdArgs = parse(args)?;
+                check_host_record(app, &a.host_id)?;
                 hosts::ssh_hosts_delete(app.state(), a.host_id).map(|_| done("host deleted"))
             },
         },
@@ -258,6 +316,7 @@ pub fn tools() -> Vec<Tool> {
             input_schema: host_id_only,
             handler: |app, args| {
                 let a: HostIdArgs = parse(args)?;
+                check_host_record(app, &a.host_id)?;
                 passwords::ssh_password_forget(app.state(), a.host_id).map(|_| done("remembered password forgotten"))
             },
         },
@@ -332,12 +391,13 @@ pub fn tools() -> Vec<Tool> {
             description: "Like ssh-copy-id: connects to a saved host and appends a key's public half to the \
                           remote account's ~/.ssh/authorized_keys (runs a short shell script there). The host's \
                           key must already be trusted in DevsPro. A password host uses its remembered password \
-                          unless you pass one.",
+                          unless you pass one. Refused for a server the user doesn't let agents use.",
             module: "ssh",
             tier: Tier::Exec,
             input_schema: install_schema,
             handler: |app, args| {
                 let a: InstallArgs = parse(args)?;
+                check_remote(app, &a.host_id)?;
                 // `remember` stays off: a password an agent passes is used once, never stored.
                 keys::ssh_keys_install_on_host(
                     app.clone(),
@@ -394,4 +454,37 @@ pub fn tools() -> Vec<Tool> {
             },
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn host(mcp_allowed: bool) -> hosts::SshHost {
+        hosts::SshHost {
+            id: "h1".into(),
+            name: "Prod".into(),
+            host: "prod.example.com".into(),
+            port: 22,
+            username: "deploy".into(),
+            auth: "agent".into(),
+            key_path: None,
+            created_at: String::new(),
+            has_saved_password: false,
+            mcp_allowed,
+        }
+    }
+
+    #[test]
+    fn remote_servers_need_both_the_global_switch_and_the_host_flag() {
+        assert!(remote_policy(true, Some(&host(true))).is_ok());
+        let host_off = remote_policy(true, Some(&host(false))).unwrap_err();
+        assert!(host_off.contains("server Prod (prod.example.com)"), "{host_off}");
+        assert!(host_off.contains("SSH page"), "{host_off}");
+        let global_off = remote_policy(false, Some(&host(true))).unwrap_err();
+        assert!(global_off.contains("MCP Server page"), "{global_off}");
+        // The switch covers hosts DevsPro doesn't know as well.
+        assert!(remote_policy(false, None).is_err());
+        assert!(remote_policy(true, None).is_ok());
+    }
 }

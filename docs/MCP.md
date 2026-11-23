@@ -69,6 +69,16 @@ mode allows it → the tier is granted → approval.
   lock screen isn't the app's security boundary; see `auth`). Approvals are
   only shown and answered after unlocking; the lock screen only says how many
   are waiting. Lock modes: always / after first unlock / never.
+- **Remote servers**: tools that reach a server (SFTP sessions, installing a
+  key over SSH) need the MCP page's *Let agents reach remote servers* switch
+  and the saved host's own *AI agents may use this server* flag (SSH page);
+  both default on and are checked on every call. Local SSH tools (keys,
+  `~/.ssh/config`, the host list) aren't affected, but an agent can't edit,
+  delete or forget the password of a host closed to agents.
+- **Agent SFTP sessions** belong to the agent that opened them: no other agent
+  (and no UI tab) can use them, and they're left out of the user's idle-timeout
+  warning. They close after 10 minutes without a call, or when the agent is
+  revoked.
 - **Never exposed**: profile and lock-screen commands, saved browser logins,
   the generic `settings_set`, backup import, updater install, trusting a new
   SSH host key, interactive terminals, and MCP's own settings and pairing.

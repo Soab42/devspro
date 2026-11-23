@@ -5,7 +5,7 @@ import { ConfirmProvider } from "../../../app/ConfirmContext";
 
 const state = vi.hoisted(() => ({
   status: {
-    settings: { enabled: true, port: 4319, lock_mode: "always", allow_secrets: false },
+    settings: { enabled: true, port: 4319, lock_mode: "always", allow_secrets: false, allow_remote_servers: true },
     running: true,
     port: 4319,
     paused: false,
@@ -72,7 +72,7 @@ beforeEach(() => {
   invoke.mockClear();
   state.clients = [];
   state.status = {
-    settings: { enabled: true, port: 4319, lock_mode: "always", allow_secrets: false },
+    settings: { enabled: true, port: 4319, lock_mode: "always", allow_secrets: false, allow_remote_servers: true },
     running: true,
     port: 4319,
     paused: false,
@@ -87,7 +87,19 @@ describe("McpPage", () => {
     fireEvent.click(screen.getByRole("switch", { name: /Let AI agents use DevsPro/ }));
     await settle();
     expect(invoke).toHaveBeenCalledWith("mcp_settings_set", {
-      settings: { enabled: false, port: 4319, lock_mode: "always", allow_secrets: false },
+      settings: { enabled: false, port: 4319, lock_mode: "always", allow_secrets: false, allow_remote_servers: true },
+    });
+  });
+
+  it("lets the user keep agents off remote servers", async () => {
+    renderPage();
+    await settle();
+    const remote = screen.getByRole("switch", { name: /Let agents reach remote servers/ });
+    expect(remote.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(remote);
+    await settle();
+    expect(invoke).toHaveBeenCalledWith("mcp_settings_set", {
+      settings: { enabled: true, port: 4319, lock_mode: "always", allow_secrets: false, allow_remote_servers: false },
     });
   });
 

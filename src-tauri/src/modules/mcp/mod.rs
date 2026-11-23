@@ -91,6 +91,12 @@ pub fn current_caller() -> Option<String> {
     CALLER.with(|c| c.borrow().clone())
 }
 
+/// Whether an SFTP session is an agent's (opened by `sftp_connect` over MCP)
+/// rather than the user's, so the idle timeout's warning leaves it out.
+pub fn is_agent_sftp_session(session: &str) -> bool {
+    tools::sftp::is_agent_session(session)
+}
+
 /// Whether DevsPro has been unlocked since it started, for the "after first
 /// unlock" lock mode. One app per process, so process-wide.
 static UNLOCKED_SINCE_START: AtomicBool = AtomicBool::new(false);
@@ -415,7 +421,11 @@ pub fn mcp_client_update(
 pub fn mcp_client_revoke(app: AppHandle, db: State<crate::db::Db>, id: String) -> Result<(), String> {
     let dir = app_data(&app)?;
     let conn = db.0.lock().map_err(|e| e.to_string())?;
-    clients::revoke(&conn, &dir, &id)
+    clients::revoke(&conn, &dir, &id)?;
+    drop(conn);
+    // Its open connections go with it, rather than idling out.
+    tools::sftp::close_sessions_of(&app, &id);
+    Ok(())
 }
 
 #[tauri::command(async)]

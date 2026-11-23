@@ -10,6 +10,8 @@ export interface McpSettings {
   port: number;
   lock_mode: LockMode;
   allow_secrets: boolean;
+  /** SSH/SFTP tools may reach remote servers (each host can also opt out). */
+  allow_remote_servers: boolean;
 }
 
 export interface McpStatus {

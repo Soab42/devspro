@@ -720,6 +720,7 @@ mod tests {
             key_path: key_path.map(String::from),
             created_at: String::new(),
             has_saved_password: false,
+            mcp_allowed: true,
         }
     }
 

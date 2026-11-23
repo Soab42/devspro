@@ -266,6 +266,13 @@ export default function McpPage() {
                 disabled={busy}
                 onChange={(allow_secrets) => change({ allow_secrets })}
               />
+              <Switch
+                label="Let agents reach remote servers (SSH, SFTP)"
+                description="Agents can open SFTP sessions and install keys on your saved SSH hosts. You can also close single hosts to agents on the SSH page."
+                checked={settings.allow_remote_servers}
+                disabled={busy}
+                onChange={(allow_remote_servers) => change({ allow_remote_servers })}
+              />
             </Stack>
           )}
         </Section>
