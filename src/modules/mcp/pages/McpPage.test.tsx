@@ -5,7 +5,7 @@ import { ConfirmProvider } from "../../../app/ConfirmContext";
 
 const state = vi.hoisted(() => ({
   status: {
-    settings: { enabled: true, port: 4319, lock_mode: "always", allow_secrets: false, allow_remote_servers: true },
+    settings: { enabled: true, port: 4319, lock_mode: "always", allow_secrets: false, allow_remote_servers: true, direct_http: false },
     running: true,
     port: 4319,
     paused: false,
@@ -43,6 +43,8 @@ const invoke = vi.hoisted(() =>
         ];
       case "mcp_connect":
         return "Added to Claude Code for every project.";
+      case "mcp_direct_http_config":
+        return { url: "http://127.0.0.1:4319/mcp", token: "tok123" };
       case "mcp_audit_recent":
         return [];
       default:
@@ -72,7 +74,7 @@ beforeEach(() => {
   invoke.mockClear();
   state.clients = [];
   state.status = {
-    settings: { enabled: true, port: 4319, lock_mode: "always", allow_secrets: false, allow_remote_servers: true },
+    settings: { enabled: true, port: 4319, lock_mode: "always", allow_secrets: false, allow_remote_servers: true, direct_http: false },
     running: true,
     port: 4319,
     paused: false,
@@ -87,7 +89,7 @@ describe("McpPage", () => {
     fireEvent.click(screen.getByRole("switch", { name: /Let AI agents use DevsPro/ }));
     await settle();
     expect(invoke).toHaveBeenCalledWith("mcp_settings_set", {
-      settings: { enabled: false, port: 4319, lock_mode: "always", allow_secrets: false, allow_remote_servers: true },
+      settings: { enabled: false, port: 4319, lock_mode: "always", allow_secrets: false, allow_remote_servers: true, direct_http: false },
     });
   });
 
@@ -99,7 +101,7 @@ describe("McpPage", () => {
     fireEvent.click(remote);
     await settle();
     expect(invoke).toHaveBeenCalledWith("mcp_settings_set", {
-      settings: { enabled: true, port: 4319, lock_mode: "always", allow_secrets: false, allow_remote_servers: false },
+      settings: { enabled: true, port: 4319, lock_mode: "always", allow_secrets: false, allow_remote_servers: false, direct_http: false },
     });
   });
 
@@ -124,6 +126,59 @@ describe("McpPage", () => {
     await settle();
     expect(invoke).toHaveBeenCalledWith("mcp_connect", { id: "claude-code", agent: "claude-code" });
     expect(within(dialog).getByText("Added to Claude Code for every project.")).toBeDefined();
+  });
+
+  it("turns on direct HTTP and shows its URL with a warning", async () => {
+    renderPage();
+    await settle();
+    expect(screen.queryByText("http://127.0.0.1:4319/mcp")).toBeNull();
+    const direct = screen.getByRole("switch", { name: /^Direct HTTP/ });
+    expect(direct.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(direct);
+    await settle();
+    expect(invoke).toHaveBeenCalledWith("mcp_settings_set", {
+      settings: { enabled: true, port: 4319, lock_mode: "always", allow_secrets: false, allow_remote_servers: true, direct_http: true },
+    });
+    expect(screen.getByText("http://127.0.0.1:4319/mcp")).toBeDefined();
+    expect(screen.getByText("A token is that agent's access")).toBeDefined();
+  });
+
+  it("reveals an agent's HTTP URL and token only when asked", async () => {
+    state.status = { ...state.status, settings: { ...state.status.settings, direct_http: true } };
+    state.clients = [
+      { id: "cursor", name: "Cursor", modules: null, tiers: ["read"], alwaysAllow: [], createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null },
+    ];
+    renderPage();
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: "Connect Cursor" });
+    expect(within(dialog).queryByText(/tok123/)).toBeNull();
+    expect(invoke).not.toHaveBeenCalledWith("mcp_direct_http_config", expect.anything());
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Show URL and token" }));
+    await settle();
+    expect(invoke).toHaveBeenCalledWith("mcp_direct_http_config", { id: "cursor" });
+    expect(
+      within(dialog).getByText(
+        'claude mcp add --transport http --scope user devspro http://127.0.0.1:4319/mcp --header "Authorization: Bearer tok123"',
+      ),
+    ).toBeDefined();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hide" }));
+    expect(within(dialog).queryByText(/tok123/)).toBeNull();
+  });
+
+  it("offers no HTTP connection while direct HTTP is off", async () => {
+    state.clients = [
+      { id: "cursor", name: "Cursor", modules: null, tiers: ["read"], alwaysAllow: [], createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null },
+    ];
+    renderPage();
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+    await settle();
+    const dialog = screen.getByRole("dialog", { name: "Connect Cursor" });
+    expect(within(dialog).queryByRole("button", { name: "Show URL and token" })).toBeNull();
   });
 
   it("says when agent access is paused and resumes it", async () => {

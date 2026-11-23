@@ -25,6 +25,7 @@ import {
 } from "../../../ui";
 import { Activity, Bot, Pencil, Play, Plug, Plus, RefreshCw, ShieldCheck, Trash2 } from "../../../ui/icons";
 import {
+  directHttpUrl,
   forgetAlwaysAllow,
   getStatus,
   listClients,
@@ -277,6 +278,35 @@ export default function McpPage() {
           )}
         </Section>
 
+        {settings && (
+          <Section
+            title="Advanced"
+            description="For MCP clients that can't start a program. Agents that can should use the normal connection."
+          >
+            <Stack gap={4}>
+              <Switch
+                label="Direct HTTP"
+                description="DevsPro also serves MCP over HTTP on this computer only (127.0.0.1). Agents connect with their URL and token, and DevsPro must already be running: it isn't started for them."
+                checked={settings.direct_http}
+                disabled={busy || !settings.enabled}
+                onChange={(direct_http) => change({ direct_http })}
+              />
+              {settings.direct_http && (
+                <>
+                  <Field label="URL">
+                    <Mono>{directHttpUrl(data?.port ?? settings.port)}</Mono>
+                  </Field>
+                  <Callout tone="warning" title="A token is that agent's access">
+                    Anything that has an agent's token can do whatever that agent may, without pairing. Keep it out
+                    of shared or committed config files. Get an agent's token from its Connect dialog; revoking the
+                    agent cancels it. The URL changes if port {settings.port} is taken when DevsPro starts.
+                  </Callout>
+                </>
+              )}
+            </Stack>
+          </Section>
+        )}
+
         <Tabs
           ariaLabel="MCP"
           active={tab}
@@ -326,7 +356,13 @@ export default function McpPage() {
           onClose={() => setForm(null)}
         />
       )}
-      {connectFor && <ConnectModal client={connectFor} onClose={() => setConnectFor(null)} />}
+      {connectFor && (
+        <ConnectModal
+          client={connectFor}
+          directHttp={Boolean(settings?.enabled && settings.direct_http)}
+          onClose={() => setConnectFor(null)}
+        />
+      )}
       {rulesFor && (
         <RulesModal
           client={rulesFor}

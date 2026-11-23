@@ -38,6 +38,11 @@ pub struct McpSettings {
     /// over SSH). On by default; each saved host can also be closed to
     /// agents on its own (`ssh_hosts.mcp_allowed`).
     pub allow_remote_servers: bool,
+    /// Advanced: the app also serves MCP itself (Streamable HTTP) at
+    /// `http://127.0.0.1:<port>/mcp`, for agents that can't start the bridge.
+    /// Off by default: the bridge is the normal way, and with this on a
+    /// pasted token is all an agent needs.
+    pub direct_http: bool,
 }
 
 impl Default for McpSettings {
@@ -48,6 +53,7 @@ impl Default for McpSettings {
             lock_mode: LockMode::Always,
             allow_secrets: false,
             allow_remote_servers: true,
+            direct_http: false,
         }
     }
 }
@@ -77,6 +83,7 @@ mod tests {
     fn missing_file_means_off() {
         let dir = std::env::temp_dir().join(format!("devspro-mcp-settings-{}", std::process::id()));
         assert!(!load(&dir).enabled);
+        assert!(!load(&dir).direct_http, "direct HTTP is off by default");
     }
 
     #[test]
@@ -88,6 +95,7 @@ mod tests {
             lock_mode: LockMode::Never,
             allow_secrets: true,
             allow_remote_servers: false,
+            direct_http: true,
         };
         save(&dir, &settings).unwrap();
         assert_eq!(load(&dir), settings);
@@ -98,6 +106,7 @@ mod tests {
         assert_eq!(old.port, 4319);
         assert_eq!(old.lock_mode, LockMode::Always);
         assert!(old.allow_remote_servers, "remote servers stay reachable for settings saved before the switch");
+        assert!(!old.direct_http, "direct HTTP stays off for settings saved before it existed");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

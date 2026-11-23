@@ -500,6 +500,7 @@ pub fn run() {
             mcp::mcp_quit,
             mcp::mcp_set_paused,
             mcp::mcp_connect_targets,
+            mcp::mcp_direct_http_config,
             mcp::mcp_connect,
         ])
         .build(tauri::generate_context!())

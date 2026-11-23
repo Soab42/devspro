@@ -35,6 +35,32 @@ pub fn visible(settings: &McpSettings, client: &Client, tool: &Tool, disabled_mo
     scope_denial(settings, client, tool, disabled_modules).is_none()
 }
 
+/// Whether the user lets this client near a module at all (active, in its
+/// scope, not switched off), whatever the tier. Prompts and resources, which
+/// belong to modules rather than single tools, are listed by this.
+pub fn module_visible(client: &Client, module: &str, disabled_modules: &[String]) -> bool {
+    client.active() && client.allows_module(module) && !disabled_modules.iter().any(|m| m == module)
+}
+
+/// Everything `tools/list`, `prompts/list` and `resources/templates/list`
+/// need to know about one client, gathered once per request.
+#[derive(Debug, Clone)]
+pub struct Scope {
+    pub settings: McpSettings,
+    pub client: Client,
+    pub disabled_modules: Vec<String>,
+}
+
+impl Scope {
+    pub fn tool_visible(&self, tool: &Tool) -> bool {
+        visible(&self.settings, &self.client, tool, &self.disabled_modules)
+    }
+
+    pub fn module_visible(&self, module: &str) -> bool {
+        module_visible(&self.client, module, &self.disabled_modules)
+    }
+}
+
 fn scope_denial(settings: &McpSettings, client: &Client, tool: &Tool, disabled_modules: &[String]) -> Option<String> {
     if !client.active() {
         return Some("this agent's access to DevsPro was revoked".to_string());
@@ -182,6 +208,18 @@ mod tests {
         assert_eq!(decide(&with(LockMode::AfterFirstUnlock), &client(), &read, &[], locked_later), Decision::Allow);
         assert!(matches!(decide(&with(LockMode::Never), &client(), &read, &[], locked_later), Decision::Deny(_)));
         assert_eq!(decide(&with(LockMode::Never), &client(), &read, &[], UNLOCKED), Decision::Allow);
+    }
+
+    #[test]
+    fn modules_are_visible_whatever_the_tier() {
+        let mut read_only = client();
+        read_only.tiers = vec![Tier::Read];
+        read_only.modules = Some(vec!["workers".into()]);
+        assert!(module_visible(&read_only, "workers", &[]));
+        assert!(!module_visible(&read_only, "docker", &[]));
+        assert!(!module_visible(&read_only, "workers", &["workers".to_string()]));
+        read_only.revoked_at = Some("now".into());
+        assert!(!module_visible(&read_only, "workers", &[]));
     }
 
     #[test]

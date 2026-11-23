@@ -107,6 +107,11 @@ pub fn tools() -> Vec<Tool> {
     all
 }
 
+/// The `tools/list` answer for one client.
+pub fn visible_tools(scope: &super::policy::Scope) -> Vec<Value> {
+    tools().iter().filter(|tool| scope.tool_visible(tool)).map(Tool::describe).collect()
+}
+
 pub fn find(name: &str) -> Option<Tool> {
     tools().into_iter().find(|t| t.name == name)
 }

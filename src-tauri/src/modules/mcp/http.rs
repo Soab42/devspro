@@ -2,7 +2,7 @@
 //! over a blocking loopback socket. The bridge has no async runtime and makes
 //! one request at a time, so this is all it needs.
 
-use super::server::{CallRequest, Reply, CALL_PATH, HEALTH_PATH};
+use super::server::{CallRequest, Reply, ResourceRequest, CALL_PATH, HEALTH_PATH, RESOURCE_PATH};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -82,13 +82,23 @@ pub fn health(port: u16, timeout: Duration) -> bool {
 /// away while the call ran.
 pub fn call(port: u16, token: &str, tool: &str, arguments: Value, timeout: Duration) -> std::io::Result<Reply> {
     let body = serde_json::to_vec(&CallRequest { tool: tool.to_string(), arguments })?;
+    post(port, token, CALL_PATH, &body, timeout)
+}
+
+/// One resource read, the same way.
+pub fn resource(port: u16, token: &str, uri: &str, timeout: Duration) -> std::io::Result<Reply> {
+    let body = serde_json::to_vec(&ResourceRequest { uri: uri.to_string() })?;
+    post(port, token, RESOURCE_PATH, &body, timeout)
+}
+
+fn post(port: u16, token: &str, path: &str, body: &[u8], timeout: Duration) -> std::io::Result<Reply> {
     let auth = format!("Bearer {token}");
     let (_, body) = raw(
         port,
         "POST",
-        CALL_PATH,
+        path,
         &[("Host", &host(port)), ("Content-Type", "application/json"), ("Authorization", &auth)],
-        &body,
+        body,
         timeout,
     )?;
     serde_json::from_slice(&body).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))

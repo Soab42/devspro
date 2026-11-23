@@ -1,15 +1,32 @@
 import { useState } from "react";
 import { Badge, Button, Callout, CodeBlock, Modal, ModalFooter, Section, Stack, useResource } from "../../../ui";
-import { Plug } from "../../../ui/icons";
-import { connectAgent, connectTargets, type ConnectAgent, type McpClient } from "../api";
+import { Eye, EyeOff, Plug } from "../../../ui/icons";
+import {
+  claudeHttpCommand,
+  connectAgent,
+  connectTargets,
+  directHttpConfig,
+  type ConnectAgent,
+  type DirectHttpConfig,
+  type McpClient,
+} from "../api";
 
 /**
  * Adds DevsPro to an agent's configuration as this client: through the
  * agent's own `mcp add` where it has one, or by setting `mcpServers.devspro`
  * in its JSON config. Each agent also shows the command or JSON to do it by
- * hand.
+ * hand. With direct HTTP on, it can also reveal the URL and token for
+ * clients that can't start a program.
  */
-export function ConnectModal({ client, onClose }: { client: McpClient; onClose: () => void }) {
+export function ConnectModal({
+  client,
+  directHttp = false,
+  onClose,
+}: {
+  client: McpClient;
+  directHttp?: boolean;
+  onClose: () => void;
+}) {
   const targets = useResource(() => connectTargets(client.id));
   const [busy, setBusy] = useState<ConnectAgent | null>(null);
   const [results, setResults] = useState<Partial<Record<ConnectAgent, { ok: boolean; text: string }>>>({});
@@ -85,7 +102,65 @@ export function ConnectModal({ client, onClose }: { client: McpClient; onClose: 
             </Section>
           );
         })}
+        {directHttp && <DirectHttpSection client={client} />}
       </Stack>
     </Modal>
+  );
+}
+
+/**
+ * The agent's direct-HTTP URL and token. The token is the agent's whole
+ * access, so it is fetched and shown only when the user asks, and dropped
+ * again when they hide it.
+ */
+function DirectHttpSection({ client }: { client: McpClient }) {
+  const [config, setConfig] = useState<DirectHttpConfig | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function reveal() {
+    setLoading(true);
+    setError(null);
+    try {
+      setConfig(await directHttpConfig(client.id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <Section
+      title="Over HTTP (Advanced)"
+      meta={<Badge tone="warning">direct HTTP</Badge>}
+      actions={
+        config ? (
+          <Button size="sm" icon={EyeOff} onClick={() => setConfig(null)}>
+            Hide
+          </Button>
+        ) : (
+          <Button size="sm" icon={Eye} loading={loading} onClick={() => void reveal()}>
+            Show URL and token
+          </Button>
+        )
+      }
+    >
+      <Stack gap={3}>
+        <Callout tone="warning">
+          For clients that can't start a program. The token grants everything {client.name} may do: don't share
+          it or commit it. DevsPro must be running for it to work.
+        </Callout>
+        {error && <Callout tone="danger">{error}</Callout>}
+        {config && (
+          <>
+            <p className="field-hint">Claude Code:</p>
+            <CodeBlock wrap>{claudeHttpCommand(config)}</CodeBlock>
+            <p className="field-hint">Other clients: the URL, with the header Authorization: Bearer &lt;token&gt;.</p>
+            <CodeBlock wrap>{`${config.url}\nAuthorization: Bearer ${config.token}`}</CodeBlock>
+          </>
+        )}
+      </Stack>
+    </Section>
   );
 }

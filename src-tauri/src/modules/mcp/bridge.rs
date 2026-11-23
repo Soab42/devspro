@@ -2,13 +2,15 @@
 //! DevsPro MCP server. It speaks MCP (newline-delimited JSON-RPC) on
 //! stdin/stdout and never starts Tauri — no window, no tray.
 //!
-//! - `initialize` / `server/discover` / `tools/list` are answered here, from the
-//!   tool catalog and a read-only look at the database (which client this is,
+//! - `initialize` / `server/discover` / `tools/list` / `prompts/*` /
+//!   `resources/list` / `resources/templates/list` are answered here, from the
+//!   catalogs and a read-only look at the database (which client this is,
 //!   which modules the user switched off), so an agent that never calls a
 //!   DevsPro tool never starts DevsPro.
-//! - `tools/call` makes sure DevsPro is running — starting it in the
-//!   background if needed, unless the user blocked that — and forwards the call
-//!   to the app's endpoint (`server.rs`), where the policy is enforced.
+//! - `tools/call` and `resources/read` make sure DevsPro is running —
+//!   starting it in the background if needed, unless the user blocked that —
+//!   and forward to the app's endpoint (`server.rs`), where the policy is
+//!   enforced.
 //!
 //! stdout carries protocol messages only; diagnostics go to stderr, which
 //! agents log. Verified on Windows: the GUI-subsystem release binary works
@@ -17,8 +19,10 @@
 use super::clients;
 use super::paths;
 use super::policy;
-use super::protocol::{Backend, CallOutcome, Session};
+use super::prompts;
+use super::protocol::{Backend, CallOutcome, ResourceOutcome, Session, INTERNAL_ERROR};
 use super::registry;
+use super::resources;
 use super::server::Reply;
 use super::settings;
 use serde_json::Value;
@@ -87,51 +91,70 @@ impl BridgeBackend {
         )?;
         clients::read_token(app_data, id)
     }
-}
 
-impl Backend for BridgeBackend {
-    fn list_tools(&mut self) -> Result<Vec<Value>, String> {
+    /// Which client this is and what it may see.
+    fn scope(&self) -> Result<policy::Scope, String> {
         let app_data = self.app_data()?;
         let token = self.token(&app_data)?;
         let conn = open_database(&app_data)?;
-        let client = clients::authenticate(&conn, &token)?.ok_or(
-            "this agent's access to DevsPro was revoked or replaced; pair it again in DevsPro → MCP Server",
-        )?;
-        let settings = settings::load(&app_data);
-        let disabled = policy::parse_disabled_modules(crate::modules::settings::get(&conn, "disabled_modules").as_deref());
-        Ok(registry::tools()
-            .iter()
-            .filter(|tool| policy::visible(&settings, &client, tool, &disabled))
-            .map(registry::Tool::describe)
-            .collect())
+        super::load_scope(&conn, &app_data, &token)?.ok_or_else(|| REVOKED.to_string())
+    }
+}
+
+const REVOKED: &str = "this agent's access to DevsPro was revoked or replaced; pair it again in DevsPro → MCP Server";
+
+impl Backend for BridgeBackend {
+    fn list_tools(&mut self) -> Result<Vec<Value>, String> {
+        Ok(registry::visible_tools(&self.scope()?))
     }
 
     fn call_tool(&mut self, name: &str, arguments: Value) -> CallOutcome {
         if registry::find(name).is_none() {
             return CallOutcome::UnknownTool;
         }
-        match self.forward(name, arguments) {
-            Ok(outcome) => outcome,
+        match self.forward(|port, token| super::http::call(port, token, name, arguments, CALL_TIMEOUT)) {
+            Ok(reply) => reply.into_call_outcome(),
             Err(message) => CallOutcome::Failed(message),
+        }
+    }
+
+    fn list_prompts(&mut self) -> Result<Vec<Value>, String> {
+        Ok(prompts::list(&self.scope()?))
+    }
+
+    fn get_prompt(&mut self, name: &str, arguments: &Value) -> Result<Value, (i64, String)> {
+        let scope = self.scope().map_err(|e| (INTERNAL_ERROR, e))?;
+        prompts::get(&scope, name, arguments)
+    }
+
+    fn list_resource_templates(&mut self) -> Result<Vec<Value>, String> {
+        Ok(resources::visible_templates(&self.scope()?))
+    }
+
+    fn read_resource(&mut self, uri: &str) -> ResourceOutcome {
+        // A URI no template matches doesn't start DevsPro.
+        let Some((template, _)) = resources::parse(uri) else {
+            return ResourceOutcome::NotFound;
+        };
+        match self.forward(|port, token| super::http::resource(port, token, uri, CALL_TIMEOUT)) {
+            Ok(reply) => reply.into_resource_outcome(template.mime_type),
+            Err(message) => ResourceOutcome::Failed(message),
         }
     }
 }
 
 impl BridgeBackend {
-    fn forward(&self, name: &str, arguments: Value) -> Result<CallOutcome, String> {
+    /// Sends one request to the app, starting it first if needed. An error is
+    /// for the agent to read.
+    fn forward(&self, send: impl FnOnce(u16, &str) -> std::io::Result<Reply>) -> Result<Reply, String> {
         let app_data = self.app_data()?;
         if !settings::load(&app_data).enabled {
             return Err("DevsPro's MCP server is turned off; the user can turn it on in DevsPro → MCP Server".into());
         }
         let token = self.token(&app_data)?;
         let port = ensure_running(&app_data)?;
-        match super::http::call(port, &token, name, arguments, CALL_TIMEOUT) {
-            Ok(Reply::Ok { value }) => Ok(CallOutcome::Ok(value)),
-            Ok(Reply::ToolError { message } | Reply::Denied { message }) => Ok(CallOutcome::Failed(message)),
-            Ok(Reply::UnknownTool) => Ok(CallOutcome::UnknownTool),
-            Ok(Reply::Unauthorized) => Err(
-                "this agent's access to DevsPro was revoked or replaced; pair it again in DevsPro → MCP Server".into(),
-            ),
+        match send(port, &token) {
+            Ok(reply) => Ok(reply),
             Err(e) => Err(format!(
                 "DevsPro closed or stopped answering during the call ({e}), so it may or may not have completed. \
                  Check the current state with a list tool before retrying."
@@ -254,6 +277,13 @@ mod tests {
     fn unknown_tools_are_not_forwarded() {
         let mut backend = BridgeBackend { client_id: None };
         assert_eq!(backend.call_tool("no_such_tool", Value::Null), CallOutcome::UnknownTool);
+    }
+
+    #[test]
+    fn resource_uris_no_template_matches_are_not_forwarded() {
+        let mut backend = BridgeBackend { client_id: None };
+        assert_eq!(backend.read_resource("devspro://nope/1"), ResourceOutcome::NotFound);
+        assert_eq!(backend.read_resource("file:///etc/passwd"), ResourceOutcome::NotFound);
     }
 
     #[test]

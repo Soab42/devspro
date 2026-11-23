@@ -12,6 +12,8 @@ export interface McpSettings {
   allow_secrets: boolean;
   /** SSH/SFTP tools may reach remote servers (each host can also opt out). */
   allow_remote_servers: boolean;
+  /** Advanced: the app also serves MCP over HTTP at /mcp (off by default). */
+  direct_http: boolean;
 }
 
 export interface McpStatus {
@@ -46,6 +48,12 @@ export interface ConnectTarget {
   snippet: string;
 }
 
+/** An agent's direct-HTTP URL and token; the token is its whole access. */
+export interface DirectHttpConfig {
+  url: string;
+  token: string;
+}
+
 export interface AuditEntry {
   id: number;
   at: string;
@@ -78,6 +86,15 @@ export const forgetAlwaysAllow = (id: string, tool: string | null) =>
 
 export const connectTargets = (id: string) => invoke<ConnectTarget[]>("mcp_connect_targets", { id });
 export const connectAgent = (id: string, agent: ConnectAgent) => invoke<string>("mcp_connect", { id, agent });
+
+/** Only while unlocked and with direct HTTP on; fetch it on an explicit click. */
+export const directHttpConfig = (id: string) => invoke<DirectHttpConfig>("mcp_direct_http_config", { id });
+
+export const directHttpUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
+
+/** The `claude mcp add` command for direct HTTP. */
+export const claudeHttpCommand = ({ url, token }: DirectHttpConfig) =>
+  `claude mcp add --transport http --scope user devspro ${url} --header "Authorization: Bearer ${token}"`;
 
 export const recentActivity = (limit = 200) => invoke<AuditEntry[]>("mcp_audit_recent", { limit });
 

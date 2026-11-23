@@ -11,7 +11,10 @@
 //!
 //! - `registry` + `tools/`: the catalog; `policy`: who may call what;
 //!   `clients`: paired agents and their tokens; `audit`: what they did.
-//! - `protocol`: MCP itself, dual-era (legacy `initialize` and 2026-07-28).
+//! - `protocol`: MCP itself, dual-era (legacy `initialize` and 2026-07-28);
+//!   `prompts` and `resources`: the workflow prompts and resource templates.
+//! - Direct HTTP (Advanced, off by default): the same MCP session served by
+//!   the app at `/mcp`, for agents that can't start a process.
 
 pub mod approval;
 pub mod audit;
@@ -21,8 +24,10 @@ pub mod connect;
 mod http;
 pub mod paths;
 pub mod policy;
+pub mod prompts;
 pub mod protocol;
 pub mod registry;
+pub mod resources;
 pub mod server;
 pub mod settings;
 mod tools;
@@ -118,6 +123,26 @@ fn app_data(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().app_data_dir().map_err(|e| e.to_string())
 }
 
+/// What this token's client may see, for the list answers. None when no
+/// active client has the token. The bridge calls it with a read-only
+/// connection, the app with its own.
+pub(crate) fn load_scope(
+    conn: &rusqlite::Connection,
+    app_data: &std::path::Path,
+    token: &str,
+) -> Result<Option<policy::Scope>, String> {
+    let Some(client) = clients::authenticate(conn, token)? else {
+        return Ok(None);
+    };
+    Ok(Some(policy::Scope {
+        settings: settings::load(app_data),
+        client,
+        disabled_modules: policy::parse_disabled_modules(
+            crate::modules::settings::get(conn, "disabled_modules").as_deref(),
+        ),
+    }))
+}
+
 // ---------------------------------------------------------------------------
 // Running calls
 // ---------------------------------------------------------------------------
@@ -128,6 +153,47 @@ struct AppBackend {
 
 impl server::Backend for AppBackend {
     fn call(&self, token: &str, tool_name: &str, arguments: serde_json::Value) -> server::Reply {
+        self.run(token, tool_name, arguments, None)
+    }
+
+    /// A resource is its read tool's call, under that tool's policy (lock
+    /// mode, disabled modules, pause, MCP off) and logged as `resource:…`.
+    fn read_resource(&self, token: &str, uri: &str) -> server::Reply {
+        match resources::parse(uri) {
+            Some((template, arguments)) => self.run(token, template.tool, arguments, Some(template.audit_name())),
+            None if self.authorized(token) => server::Reply::UnknownResource,
+            None => server::Reply::Unauthorized,
+        }
+    }
+
+    fn direct_http(&self) -> bool {
+        app_data(&self.app).is_ok_and(|dir| {
+            let settings = settings::load(&dir);
+            settings.enabled && settings.direct_http
+        })
+    }
+
+    fn authorized(&self, token: &str) -> bool {
+        let db = self.app.state::<crate::db::Db>();
+        let Ok(conn) = db.0.lock() else { return false };
+        clients::authenticate(&conn, token).ok().flatten().is_some()
+    }
+
+    fn mcp(&self, token: &str, message: &str) -> Option<String> {
+        protocol::Session::new(DirectHttp { app: self, token }).handle_line(message)
+    }
+}
+
+impl AppBackend {
+    /// Auth → policy → approval → the tool → audit. `audit_name` replaces
+    /// the tool's name in the activity log.
+    fn run(
+        &self,
+        token: &str,
+        tool_name: &str,
+        arguments: serde_json::Value,
+        audit_name: Option<String>,
+    ) -> server::Reply {
         use server::Reply;
         let started = Instant::now();
         let Ok(app_data) = app_data(&self.app) else {
@@ -154,7 +220,8 @@ impl server::Backend for AppBackend {
         };
         let audit = |outcome: audit::Outcome, message: Option<&str>| {
             if let Ok(conn) = db.0.lock() {
-                audit::record(&conn, &client.id, tool.name, &arguments, outcome, message, started.elapsed().as_millis());
+                let name = audit_name.as_deref().unwrap_or(tool.name);
+                audit::record(&conn, &client.id, name, &arguments, outcome, message, started.elapsed().as_millis());
                 clients::touch(&conn, &client.id);
             }
         };
@@ -207,6 +274,55 @@ impl server::Backend for AppBackend {
                 )),
             },
         }
+    }
+}
+
+/// The MCP session's backend for a direct-HTTP client: lists come from the
+/// catalog and the client's scope, as in the bridge; calls and reads take
+/// `AppBackend`'s own path, so the policy is the same one.
+struct DirectHttp<'a> {
+    app: &'a AppBackend,
+    token: &'a str,
+}
+
+impl DirectHttp<'_> {
+    fn scope(&self) -> Result<policy::Scope, String> {
+        let dir = app_data(&self.app.app)?;
+        let db = self.app.app.state::<crate::db::Db>();
+        let conn = db.0.lock().map_err(|_| "DevsPro's database is unavailable".to_string())?;
+        load_scope(&conn, &dir, self.token)?.ok_or_else(|| "this agent's access to DevsPro was revoked".to_string())
+    }
+}
+
+impl protocol::Backend for DirectHttp<'_> {
+    fn list_tools(&mut self) -> Result<Vec<serde_json::Value>, String> {
+        Ok(registry::visible_tools(&self.scope()?))
+    }
+
+    fn call_tool(&mut self, name: &str, arguments: serde_json::Value) -> protocol::CallOutcome {
+        use server::Backend;
+        self.app.call(self.token, name, arguments).into_call_outcome()
+    }
+
+    fn list_prompts(&mut self) -> Result<Vec<serde_json::Value>, String> {
+        Ok(prompts::list(&self.scope()?))
+    }
+
+    fn get_prompt(&mut self, name: &str, arguments: &serde_json::Value) -> Result<serde_json::Value, (i64, String)> {
+        let scope = self.scope().map_err(|e| (protocol::INTERNAL_ERROR, e))?;
+        prompts::get(&scope, name, arguments)
+    }
+
+    fn list_resource_templates(&mut self) -> Result<Vec<serde_json::Value>, String> {
+        Ok(resources::visible_templates(&self.scope()?))
+    }
+
+    fn read_resource(&mut self, uri: &str) -> protocol::ResourceOutcome {
+        use server::Backend;
+        let Some((template, _)) = resources::parse(uri) else {
+            return protocol::ResourceOutcome::NotFound;
+        };
+        self.app.read_resource(self.token, uri).into_resource_outcome(template.mime_type)
     }
 }
 
@@ -454,6 +570,37 @@ pub fn mcp_connect_targets(db: State<crate::db::Db>, id: String) -> Result<Vec<c
 pub fn mcp_connect(db: State<crate::db::Db>, id: String, agent: connect::Agent) -> Result<String, String> {
     let client = active_client(&db, &id)?;
     connect::connect(agent, &client.id)
+}
+
+#[derive(Debug, Serialize)]
+pub struct DirectHttpConfig {
+    pub url: String,
+    pub token: String,
+}
+
+/// The URL and this agent's token for direct HTTP, for an agent that can't
+/// start the bridge. The token is the agent's whole access, so only while
+/// unlocked, only with direct HTTP on, and only when the user asks for it.
+#[tauri::command]
+pub async fn mcp_direct_http_config(
+    app: AppHandle,
+    db: State<'_, crate::db::Db>,
+    id: String,
+) -> Result<DirectHttpConfig, String> {
+    require_unlocked(&db)?;
+    let client = active_client(&db, &id)?;
+    let dir = app_data(&app)?;
+    let settings = settings::load(&dir);
+    if !settings.enabled || !settings.direct_http {
+        return Err("turn on direct HTTP in DevsPro → MCP Server → Advanced first".into());
+    }
+    let port = app.state::<McpState>().running.lock().await.as_ref().map(|h| h.port);
+    let port = port.ok_or("DevsPro's MCP server isn't running")?;
+    Ok(DirectHttpConfig { url: direct_http_url(port), token: clients::read_token(&dir, &client.id)? })
+}
+
+pub fn direct_http_url(port: u16) -> String {
+    format!("http://127.0.0.1:{port}{}", server::MCP_PATH)
 }
 
 /// Ask again before `tool` (or every tool, when None) for this agent.
