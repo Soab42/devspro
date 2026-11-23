@@ -3,12 +3,18 @@
 //! job. They are plain text built here, so the bridge answers `prompts/list`
 //! and `prompts/get` without starting DevsPro.
 //!
+//! The text names tools the way the client sees them: `workers_logs` for a
+//! client in full mode, "`workers` action `logs`" in grouped mode (see
+//! `name_tools`).
+//!
 //! Each prompt names the tools it leads to; it is listed only when the client
 //! may use every module those tools belong to (the same scope and disabled
 //! modules `tools/list` follows), so an agent is never pointed at a tool it
 //! can't see. Tiers aren't checked: a prompt that needs a tool the agent
 //! lacks still helps it explain what to ask the user for.
 
+use super::clients::ToolMode;
+use super::grouped;
 use super::policy::Scope;
 use super::protocol::INVALID_PARAMS;
 use super::registry;
@@ -173,10 +179,40 @@ pub fn get(scope: &Scope, name: &str, arguments: &Value) -> Result<Value, (i64, 
         }
     }
     let text = (prompt.render)(&args).map_err(|e| (INVALID_PARAMS, e))?;
+    let text = name_tools(&text, prompt.tools, scope.client.tool_mode);
     Ok(json!({
         "description": prompt.description,
         "messages": [{ "role": "user", "content": { "type": "text", "text": text } }],
     }))
+}
+
+/// The text with each of `tools` named as a client in `mode` calls it. The
+/// texts are written with full tool names; whole words only, so
+/// `workers_logs` isn't touched inside a longer name.
+fn name_tools(text: &str, tools: &[&str], mode: ToolMode) -> String {
+    if mode == ToolMode::Full {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        if tools.contains(&word.as_str()) {
+            out.push_str(&grouped::reference(mode, word));
+        } else {
+            out.push_str(word);
+        }
+        word.clear();
+    };
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(c);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
 }
 
 fn setup_local_site(args: &Args) -> Result<String, String> {
@@ -189,25 +225,29 @@ fn setup_local_site(args: &Args) -> Result<String, String> {
         Ok(port) if port > 0 => (
             format!("the app listening on local port {port}"),
             format!(
-                "Call site_precheck with the hostname and port {port}. If nothing listens on the port yet,                  tell me: the app's dev server may need starting first."
+                "Call site_precheck with the hostname and port {port}. If nothing listens on the port yet, \
+                 tell me: the app's dev server may need starting first."
             ),
             format!("Call site_add with backend `port`, the hostname and port {port}."),
         ),
         _ => (
             format!("the Laravel project in `{target}`"),
             format!(
-                "Call site_precheck with the hostname and project_path `{target}`. If it isn't a Laravel                  project (no artisan or public/index.php), stop and tell me. If the project needs a particular                  PHP version (composer.json), pick an installed one from php_versions."
+                "Call site_precheck with the hostname and project_path `{target}`. If it isn't a Laravel \
+                 project (no artisan or public/index.php), stop and tell me. If the project needs a particular \
+                 PHP version (composer.json), pick an installed one from php_versions."
             ),
             format!("Call site_add with backend `laravel`, the hostname, project_path `{target}` and, if needed, php_version."),
         ),
     };
     Ok(format!(
-        "Set up a local HTTPS site in DevsPro for {what}. {hostname}
-
-         1. Call webserver_status. If the web server isn't installed, tell me; if it's stopped, start it with          webserver_nginx_control.
-         2. Call ssl_ca_status. If DevsPro's root CA isn't trusted yet, call ssl_ca_install so browsers trust          the site (I'll get an OS admin prompt).
-         3. {precheck} If the hostname already points somewhere else, stop and ask me which one to use.
-         4. {add} I'll get one OS admin prompt.
+        "Set up a local HTTPS site in DevsPro for {what}. {hostname}\n\n\
+         1. Call webserver_status. If the web server isn't installed, tell me; if it's stopped, start it with \
+         webserver_nginx_control.\n\
+         2. Call ssl_ca_status. If DevsPro's root CA isn't trusted yet, call ssl_ca_install so browsers trust \
+         the site (I'll get an OS admin prompt).\n\
+         3. {precheck} If the hostname already points somewhere else, stop and ask me which one to use.\n\
+         4. {add} I'll get one OS admin prompt.\n\
          5. Confirm it with site_list and give me the https:// URL."
     ))
 }
@@ -306,6 +346,7 @@ mod tests {
                 modules: modules.map(|m| m.into_iter().map(str::to_string).collect()),
                 tiers: vec![Tier::Read],
                 always_allow: Vec::new(),
+                tool_mode: Default::default(),
                 created_at: String::new(),
                 last_used_at: None,
                 revoked_at: None,
@@ -339,6 +380,36 @@ mod tests {
                 assert!(text.contains(tool), "{} lists {tool} but never mentions it", prompt.name);
             }
         }
+    }
+
+    #[test]
+    fn tool_names_follow_the_clients_mode() {
+        let mut full = scope(None, &[]);
+        full.client.tool_mode = ToolMode::Full;
+        let text_of = |s: &Scope| text(&get(s, "debug_worker", &json!({ "worker": "q" })).unwrap()).to_string();
+        let full_text = text_of(&full);
+        assert!(full_text.contains("Call workers_list and"));
+        assert!(full_text.contains("workers_laravel_log_errors"));
+        let grouped_text = text_of(&scope(None, &[]));
+        assert!(grouped_text.contains("Call `workers` action `list` and"), "{grouped_text}");
+        assert!(grouped_text.contains("`workers` action `laravel_log_errors`"));
+        assert!(!grouped_text.contains("workers_logs"));
+        // Every tool of every prompt is renamed in grouped mode.
+        let s = scope(None, &[]);
+        for prompt in prompts() {
+            let mut args = Map::new();
+            for a in prompt.arguments {
+                args.insert(a.name.into(), json!(if a.name == "port" { "3000" } else { "x" }));
+            }
+            let text = name_tools(&(prompt.render)(&Args(args)).unwrap(), prompt.tools, s.client.tool_mode);
+            for tool in prompt.tools {
+                let named = grouped::reference(ToolMode::Grouped, tool);
+                assert!(named.contains(" action "), "{tool} isn't in a group");
+                assert!(text.contains(&named), "{} doesn't name {tool} as {named}", prompt.name);
+                assert!(!text.contains(&format!(" {tool}")), "{} still names {tool} plainly", prompt.name);
+            }
+        }
+        assert_eq!(name_tools("a site_add_x site_add.", &["site_add"], ToolMode::Grouped), "a site_add_x `web_server` action `site_add`.");
     }
 
     #[test]

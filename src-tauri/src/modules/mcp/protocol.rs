@@ -49,6 +49,9 @@ pub enum CallOutcome {
     /// The tool ran and failed, or was refused: the agent sees the message.
     Failed(String),
     UnknownTool,
+    /// The call itself is malformed (a grouped tool's unknown action): a
+    /// JSON-RPC invalid-params error with this message.
+    InvalidParams(String),
 }
 
 /// What reading a resource came to.
@@ -61,6 +64,10 @@ pub enum ResourceOutcome {
 }
 
 pub trait Backend {
+    /// The server's `instructions` for this client.
+    fn instructions(&mut self) -> String {
+        INSTRUCTIONS.to_string()
+    }
     /// The `Tool` objects this client may see.
     fn list_tools(&mut self) -> Result<Vec<Value>, String>;
     fn call_tool(&mut self, name: &str, arguments: Value) -> CallOutcome;
@@ -102,7 +109,8 @@ impl<B: Backend> Session<B> {
 
     fn handle(&mut self, id: Value, method: &str, params: &Value) -> Value {
         if method == "initialize" {
-            return ok(id, initialize_result(params));
+            let instructions = self.backend.instructions();
+            return ok(id, initialize_result(params, &instructions));
         }
         let modern = match requested_version(params) {
             None => false,
@@ -130,7 +138,7 @@ impl<B: Backend> Session<B> {
             Err(e) => Err((INTERNAL_ERROR, e)),
         };
         let result = match method {
-            "server/discover" => Ok(discover_result()),
+            "server/discover" => Ok(discover_result(&self.backend.instructions())),
             "ping" => Ok(json!({})),
             "tools/list" => listed("tools", self.backend.list_tools()),
             "tools/call" => self.call(params),
@@ -191,6 +199,7 @@ impl<B: Backend> Session<B> {
             CallOutcome::Ok(value) => Ok(tool_result(&value, false)),
             CallOutcome::Failed(message) => Ok(tool_result(&Value::String(message), true)),
             CallOutcome::UnknownTool => Err((INVALID_PARAMS, format!("Unknown tool: {name}"))),
+            CallOutcome::InvalidParams(message) => Err((INVALID_PARAMS, message)),
         }
     }
 }
@@ -203,7 +212,7 @@ fn server_info() -> Value {
     json!({ "name": "devspro", "title": "DevsPro", "version": env!("CARGO_PKG_VERSION") })
 }
 
-fn initialize_result(params: &Value) -> Value {
+fn initialize_result(params: &Value, instructions: &str) -> Value {
     let requested = params.get("protocolVersion").and_then(Value::as_str).unwrap_or_default();
     // Same version back if we speak it, otherwise our newest legacy one; the
     // client decides whether it can live with that.
@@ -216,16 +225,16 @@ fn initialize_result(params: &Value) -> Value {
             "resources": { "subscribe": false, "listChanged": false },
         },
         "serverInfo": server_info(),
-        "instructions": INSTRUCTIONS,
+        "instructions": instructions,
     })
 }
 
-fn discover_result() -> Value {
+fn discover_result(instructions: &str) -> Value {
     json!({
         "supportedVersions": MODERN_VERSIONS,
         "capabilities": { "tools": {}, "prompts": {}, "resources": {} },
         "_meta": { "io.modelcontextprotocol/serverInfo": server_info() },
-        "instructions": INSTRUCTIONS,
+        "instructions": instructions,
         // What tools a client sees follows the user's settings, which can
         // change at any time, so nothing here is cached.
         "ttlMs": 0,
@@ -287,6 +296,7 @@ mod tests {
             match name {
                 "workers_list" => CallOutcome::Ok(json!([{ "id": "w1" }])),
                 "redis_flush_db" => CallOutcome::Failed("needs approval".into()),
+                "docker" => CallOutcome::InvalidParams("Unknown action \"x\" for docker".into()),
                 _ => CallOutcome::UnknownTool,
             }
         }
@@ -386,6 +396,10 @@ mod tests {
 
         let reply = send(&mut s, json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"nope"}}));
         assert_eq!(reply["error"]["code"], INVALID_PARAMS);
+
+        let reply = send(&mut s, json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"docker","arguments":{"action":"x"}}}));
+        assert_eq!(reply["error"]["code"], INVALID_PARAMS);
+        assert!(reply["error"]["message"].as_str().unwrap().contains("Unknown action"));
 
         let reply = send(&mut s, json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"workers_list","arguments":[1]}}));
         assert_eq!(reply["error"]["code"], INVALID_PARAMS);

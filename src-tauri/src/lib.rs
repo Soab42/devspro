@@ -491,6 +491,7 @@ pub fn run() {
             mcp::mcp_clients_list,
             mcp::mcp_client_pair,
             mcp::mcp_client_update,
+            mcp::mcp_client_set_tool_mode,
             mcp::mcp_client_revoke,
             mcp::mcp_audit_recent,
             mcp::mcp_client_forget_always_allow,

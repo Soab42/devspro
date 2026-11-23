@@ -16,13 +16,11 @@
 //! agents log. Verified on Windows: the GUI-subsystem release binary works
 //! over an agent's pipes, UTF-8 included, without a console window.
 
+use super::agent::{AgentBackend, Link};
 use super::clients;
 use super::paths;
 use super::policy;
-use super::prompts;
-use super::protocol::{Backend, CallOutcome, ResourceOutcome, Session, INTERNAL_ERROR};
-use super::registry;
-use super::resources;
+use super::protocol::{CallOutcome, ResourceOutcome, Session};
 use super::server::Reply;
 use super::settings;
 use serde_json::Value;
@@ -40,7 +38,7 @@ const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 /// process exit code.
 pub fn run() -> i32 {
     let args: Vec<String> = std::env::args().collect();
-    let mut session = Session::new(BridgeBackend { client_id: client_arg(&args) });
+    let mut session = Session::new(AgentBackend(BridgeBackend { client_id: client_arg(&args), app_data: None }));
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
@@ -78,11 +76,16 @@ fn client_arg(args: &[String]) -> Option<String> {
 
 struct BridgeBackend {
     client_id: Option<String>,
+    /// DevsPro's data directory; None is the real one (tests set their own).
+    app_data: Option<PathBuf>,
 }
 
 impl BridgeBackend {
     fn app_data(&self) -> Result<PathBuf, String> {
-        paths::app_data_dir()
+        match &self.app_data {
+            Some(dir) => Ok(dir.clone()),
+            None => paths::app_data_dir(),
+        }
     }
 
     fn token(&self, app_data: &Path) -> Result<String, String> {
@@ -103,41 +106,21 @@ impl BridgeBackend {
 
 const REVOKED: &str = "this agent's access to DevsPro was revoked or replaced; pair it again in DevsPro → MCP Server";
 
-impl Backend for BridgeBackend {
-    fn list_tools(&mut self) -> Result<Vec<Value>, String> {
-        Ok(registry::visible_tools(&self.scope()?))
+impl Link for BridgeBackend {
+    fn scope(&mut self) -> Result<policy::Scope, String> {
+        BridgeBackend::scope(self)
     }
 
-    fn call_tool(&mut self, name: &str, arguments: Value) -> CallOutcome {
-        if registry::find(name).is_none() {
-            return CallOutcome::UnknownTool;
-        }
-        match self.forward(|port, token| super::http::call(port, token, name, arguments, CALL_TIMEOUT)) {
+    fn call(&mut self, tool: &str, arguments: Value) -> CallOutcome {
+        match self.forward(|port, token| super::http::call(port, token, tool, arguments, CALL_TIMEOUT)) {
             Ok(reply) => reply.into_call_outcome(),
             Err(message) => CallOutcome::Failed(message),
         }
     }
 
-    fn list_prompts(&mut self) -> Result<Vec<Value>, String> {
-        Ok(prompts::list(&self.scope()?))
-    }
-
-    fn get_prompt(&mut self, name: &str, arguments: &Value) -> Result<Value, (i64, String)> {
-        let scope = self.scope().map_err(|e| (INTERNAL_ERROR, e))?;
-        prompts::get(&scope, name, arguments)
-    }
-
-    fn list_resource_templates(&mut self) -> Result<Vec<Value>, String> {
-        Ok(resources::visible_templates(&self.scope()?))
-    }
-
-    fn read_resource(&mut self, uri: &str) -> ResourceOutcome {
-        // A URI no template matches doesn't start DevsPro.
-        let Some((template, _)) = resources::parse(uri) else {
-            return ResourceOutcome::NotFound;
-        };
+    fn read(&mut self, uri: &str, mime_type: &str) -> ResourceOutcome {
         match self.forward(|port, token| super::http::resource(port, token, uri, CALL_TIMEOUT)) {
-            Ok(reply) => reply.into_resource_outcome(template.mime_type),
+            Ok(reply) => reply.into_resource_outcome(mime_type),
             Err(message) => ResourceOutcome::Failed(message),
         }
     }
@@ -251,6 +234,7 @@ fn launch_in_background() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modules::mcp::protocol::Backend;
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -275,20 +259,76 @@ mod tests {
 
     #[test]
     fn unknown_tools_are_not_forwarded() {
-        let mut backend = BridgeBackend { client_id: None };
+        let mut backend = AgentBackend(BridgeBackend { client_id: None, app_data: None });
         assert_eq!(backend.call_tool("no_such_tool", Value::Null), CallOutcome::UnknownTool);
     }
 
     #[test]
     fn resource_uris_no_template_matches_are_not_forwarded() {
-        let mut backend = BridgeBackend { client_id: None };
+        let mut backend = AgentBackend(BridgeBackend { client_id: None, app_data: None });
         assert_eq!(backend.read_resource("devspro://nope/1"), ResourceOutcome::NotFound);
         assert_eq!(backend.read_resource("file:///etc/passwd"), ResourceOutcome::NotFound);
     }
 
+    /// A data directory with a database and one paired client, in `mode`.
+    fn paired(name: &str, mode: clients::ToolMode) -> (PathBuf, AgentBackend<BridgeBackend>) {
+        let dir = std::env::temp_dir().join(format!("devspro-mcp-bridge-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let conn = crate::db::open(&dir).unwrap();
+        let tiers = crate::modules::mcp::registry::Tier::DEFAULT_GRANT.to_vec();
+        let client = clients::pair(&conn, &dir, "Agent", Some(vec!["docker".into(), "workers".into()]), tiers, mode).unwrap();
+        (dir.clone(), AgentBackend(BridgeBackend { client_id: Some(client.id), app_data: Some(dir) }))
+    }
+
+    fn listed_names(backend: &mut AgentBackend<BridgeBackend>) -> Vec<String> {
+        backend.list_tools().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn the_bridge_lists_in_the_clients_mode() {
+        let (dir, mut backend) = paired("modes", clients::ToolMode::Grouped);
+        assert_eq!(listed_names(&mut backend), vec!["docker", "workers"]);
+        assert!(backend.instructions().contains("\"help\""));
+
+        let conn = crate::db::open(&dir).unwrap();
+        clients::set_tool_mode(&conn, "agent", clients::ToolMode::Full).unwrap();
+        let full = listed_names(&mut backend);
+        assert!(full.contains(&"docker_list_containers".to_string()) && full.contains(&"workers_logs".to_string()));
+        assert!(!full.contains(&"docker".to_string()));
+        assert!(!backend.instructions().contains("\"help\""));
+        // In full mode a group name is no tool.
+        assert_eq!(backend.call_tool("docker", serde_json::json!({ "action": "help" })), CallOutcome::UnknownTool);
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn help_and_unknown_actions_are_answered_without_devspro() {
+        // DevsPro isn't running and MCP is off in this data directory: a
+        // forwarded call would fail, so these never reached it.
+        let (dir, mut backend) = paired("help", clients::ToolMode::Grouped);
+        match backend.call_tool("workers", serde_json::json!({ "action": "help", "arguments": { "actions": ["logs"] } })) {
+            CallOutcome::Ok(value) => assert_eq!(value["actions"][0]["tool"], "workers_logs"),
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            backend.call_tool("workers", serde_json::json!({ "action": "nope" })),
+            CallOutcome::InvalidParams(_)
+        ));
+        // Outside its scope: unknown, also without starting anything.
+        assert_eq!(backend.call_tool("redis", serde_json::json!({ "action": "help" })), CallOutcome::UnknownTool);
+        assert_eq!(backend.call_tool("redis_ping", serde_json::json!({})), CallOutcome::UnknownTool);
+        // A real call is forwarded, and refused here because MCP is off.
+        match backend.call_tool("workers", serde_json::json!({ "action": "list" })) {
+            CallOutcome::Failed(message) => assert!(message.contains("turned off"), "{message}"),
+            other => panic!("{other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn listing_without_a_client_explains_how_to_fix_it() {
-        let mut backend = BridgeBackend { client_id: None };
+        let mut backend = AgentBackend(BridgeBackend { client_id: None, app_data: None });
         let err = backend.list_tools().unwrap_err();
         assert!(err.contains("--client") || err.contains("data directory"), "{err}");
     }

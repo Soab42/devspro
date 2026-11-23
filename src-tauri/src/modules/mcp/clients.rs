@@ -8,7 +8,7 @@ use super::paths;
 use super::registry::Tier;
 use rand_core::{OsRng, RngCore};
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
@@ -44,6 +44,43 @@ CREATE INDEX mcp_audit_at ON mcp_audit (at);
 pub const MIGRATION_MCP_ALWAYS_ALLOW: &str =
     "ALTER TABLE mcp_clients ADD COLUMN always_allow TEXT NOT NULL DEFAULT '[]';";
 
+/// Appended to `db::later_migrations` after `MIGRATION_MCP_ALWAYS_ALLOW`:
+/// how the client's tools are laid out (`ToolMode`). Existing pairings become
+/// grouped too.
+pub const MIGRATION_MCP_TOOL_MODE: &str =
+    "ALTER TABLE mcp_clients ADD COLUMN tool_mode TEXT NOT NULL DEFAULT 'grouped';";
+
+/// How an agent sees DevsPro's tools (see `grouped`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolMode {
+    /// About 16 tools, one per area, each with an `action`: far fewer tokens
+    /// of tool definitions in the agent's context.
+    #[default]
+    Grouped,
+    /// Every tool on its own, so the agent's own permission prompts can allow
+    /// each one separately.
+    Full,
+}
+
+impl ToolMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ToolMode::Grouped => "grouped",
+            ToolMode::Full => "full",
+        }
+    }
+
+    /// The stored value; anything unknown is the default.
+    pub fn parse(raw: &str) -> ToolMode {
+        if raw == "full" {
+            ToolMode::Full
+        } else {
+            ToolMode::Grouped
+        }
+    }
+}
+
 /// Modules an agent gets only when the user names them: agents already have
 /// their own file and git tools, and .env files hold secrets. "Every module"
 /// (`modules: None`) leaves these out.
@@ -60,6 +97,7 @@ pub struct Client {
     pub tiers: Vec<Tier>,
     /// Tools that run without asking each time (the user chose "Always allow").
     pub always_allow: Vec<String>,
+    pub tool_mode: ToolMode,
     pub created_at: String,
     pub last_used_at: Option<String>,
     pub revoked_at: Option<String>,
@@ -120,18 +158,20 @@ pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 48 && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-const COLUMNS: &str = "id, name, modules, tiers, created_at, last_used_at, revoked_at, always_allow";
+const COLUMNS: &str = "id, name, modules, tiers, created_at, last_used_at, revoked_at, always_allow, tool_mode";
 
 fn row_to_client(row: &rusqlite::Row) -> rusqlite::Result<Client> {
     let modules: Option<String> = row.get(2)?;
     let tiers: String = row.get(3)?;
     let always: String = row.get(7)?;
+    let tool_mode: String = row.get(8)?;
     Ok(Client {
         id: row.get(0)?,
         name: row.get(1)?,
         modules: modules.and_then(|m| serde_json::from_str(&m).ok()),
         tiers: serde_json::from_str(&tiers).unwrap_or_default(),
         always_allow: serde_json::from_str(&always).unwrap_or_default(),
+        tool_mode: ToolMode::parse(&tool_mode),
         created_at: row.get(4)?,
         last_used_at: row.get(5)?,
         revoked_at: row.get(6)?,
@@ -202,6 +242,7 @@ fn insert(
     name: &str,
     modules: Option<Vec<String>>,
     tiers: Vec<Tier>,
+    tool_mode: ToolMode,
 ) -> Result<(Client, String), String> {
     let name = name.trim();
     if name.is_empty() {
@@ -219,7 +260,7 @@ fn insert(
     let token = new_token();
     let now = chrono::Local::now().to_rfc3339();
     conn.execute(
-        "INSERT INTO mcp_clients (id, name, token_hash, modules, tiers, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO mcp_clients (id, name, token_hash, modules, tiers, created_at, tool_mode)          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             id,
             name,
@@ -227,6 +268,7 @@ fn insert(
             modules.as_ref().map(|m| serde_json::to_string(m).unwrap_or_default()),
             serde_json::to_string(&tiers).unwrap_or_default(),
             now,
+            tool_mode.as_str(),
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -241,8 +283,9 @@ pub fn pair(
     name: &str,
     modules: Option<Vec<String>>,
     tiers: Vec<Tier>,
+    tool_mode: ToolMode,
 ) -> Result<Client, String> {
-    let (client, token) = insert(conn, name, modules, tiers)?;
+    let (client, token) = insert(conn, name, modules, tiers, tool_mode)?;
     if let Err(e) = write_token(app_data, &client.id, &token) {
         let _ = conn.execute("DELETE FROM mcp_clients WHERE id = ?1", [&client.id]);
         return Err(e);
@@ -293,6 +336,16 @@ pub fn update_scope(conn: &Connection, id: &str, modules: Option<Vec<String>>, t
     get(conn, id)?.ok_or_else(|| format!("no agent \"{id}\""))
 }
 
+pub fn set_tool_mode(conn: &Connection, id: &str, mode: ToolMode) -> Result<Client, String> {
+    let changed = conn
+        .execute("UPDATE mcp_clients SET tool_mode = ?2 WHERE id = ?1", params![id, mode.as_str()])
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err(format!("no agent \"{id}\""));
+    }
+    get(conn, id)?.ok_or_else(|| format!("no agent \"{id}\""))
+}
+
 pub fn revoke(conn: &Connection, app_data: &Path, id: &str) -> Result<(), String> {
     conn.execute(
         "UPDATE mcp_clients SET revoked_at = ?2 WHERE id = ?1 AND revoked_at IS NULL",
@@ -334,7 +387,7 @@ mod tests {
     #[test]
     fn pairing_authenticates_by_token_and_revoking_stops_it() {
         let conn = test_db();
-        let (client, token) = insert(&conn, "Claude Code", None, Tier::DEFAULT_GRANT.to_vec()).unwrap();
+        let (client, token) = insert(&conn, "Claude Code", None, Tier::DEFAULT_GRANT.to_vec(), ToolMode::Grouped).unwrap();
         assert_eq!(client.id, "claude-code");
         assert!(client.allows_module("docker"));
         assert!(!client.allows_tier(Tier::Secret));
@@ -350,7 +403,7 @@ mod tests {
     #[test]
     fn always_allow_rules_are_added_once_and_forgotten() {
         let conn = test_db();
-        let (client, _) = insert(&conn, "Codex", None, Tier::DEFAULT_GRANT.to_vec()).unwrap();
+        let (client, _) = insert(&conn, "Codex", None, Tier::DEFAULT_GRANT.to_vec(), ToolMode::Grouped).unwrap();
         assert!(client.always_allow.is_empty());
         add_always_allow(&conn, "codex", "workers_delete").unwrap();
         add_always_allow(&conn, "codex", "workers_delete").unwrap();
@@ -366,11 +419,11 @@ mod tests {
     #[test]
     fn optional_modules_need_naming() {
         let conn = test_db();
-        let (all, _) = insert(&conn, "All", None, vec![Tier::Read]).unwrap();
+        let (all, _) = insert(&conn, "All", None, vec![Tier::Read], ToolMode::Grouped).unwrap();
         assert!(all.allows_module("docker"));
         assert!(!all.allows_module("file-manager"));
         assert!(!all.allows_module("env-diff"));
-        let (named, _) = insert(&conn, "Named", Some(vec!["file-manager".into()]), vec![Tier::Read]).unwrap();
+        let (named, _) = insert(&conn, "Named", Some(vec!["file-manager".into()]), vec![Tier::Read], ToolMode::Grouped).unwrap();
         assert!(named.allows_module("file-manager"));
         assert!(!named.allows_module("env-diff"));
     }
@@ -379,16 +432,16 @@ mod tests {
     fn a_taken_id_gets_a_number_even_after_revoking() {
         let conn = test_db();
         let dir = std::env::temp_dir().join(format!("devspro-mcp-ids-{}", std::process::id()));
-        insert(&conn, "Codex", None, vec![Tier::Read]).unwrap();
+        insert(&conn, "Codex", None, vec![Tier::Read], ToolMode::Grouped).unwrap();
         revoke(&conn, &dir, "codex").unwrap();
-        let (again, _) = insert(&conn, "Codex", None, vec![Tier::Read]).unwrap();
+        let (again, _) = insert(&conn, "Codex", None, vec![Tier::Read], ToolMode::Grouped).unwrap();
         assert_eq!(again.id, "codex-2");
     }
 
     #[test]
     fn scope_limits_modules_and_tokens_are_stored_hashed() {
         let conn = test_db();
-        let (client, token) = insert(&conn, "Cursor", Some(vec!["docker".into()]), vec![Tier::Read]).unwrap();
+        let (client, token) = insert(&conn, "Cursor", Some(vec!["docker".into()]), vec![Tier::Read], ToolMode::Grouped).unwrap();
         assert!(client.allows_module("docker"));
         assert!(!client.allows_module("workers"));
         let stored: String =
@@ -397,6 +450,27 @@ mod tests {
         assert_eq!(stored, hash_token(&token));
         let widened = update_scope(&conn, "cursor", None, vec![Tier::Read, Tier::Write]).unwrap();
         assert!(widened.allows_module("workers"));
+    }
+
+    #[test]
+    fn tool_mode_defaults_to_grouped_and_can_change() {
+        let conn = test_db();
+        let (grouped, _) = insert(&conn, "Codex", None, vec![Tier::Read], ToolMode::Grouped).unwrap();
+        assert_eq!(grouped.tool_mode, ToolMode::Grouped);
+        let (full, _) = insert(&conn, "Cursor", None, vec![Tier::Read], ToolMode::Full).unwrap();
+        assert_eq!(full.tool_mode, ToolMode::Full);
+        assert_eq!(set_tool_mode(&conn, "codex", ToolMode::Full).unwrap().tool_mode, ToolMode::Full);
+        assert_eq!(get(&conn, "codex").unwrap().unwrap().tool_mode, ToolMode::Full);
+        assert!(set_tool_mode(&conn, "nobody", ToolMode::Full).is_err());
+        // A row written before the column existed reads as grouped.
+        conn.execute(
+            "INSERT INTO mcp_clients (id, name, token_hash, tiers, created_at) VALUES ('old', 'Old', 'x', '[]', 'now')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(get(&conn, "old").unwrap().unwrap().tool_mode, ToolMode::Grouped);
+        assert_eq!(serde_json::to_value(ToolMode::Full).unwrap(), "full");
+        assert_eq!(ToolMode::parse("nonsense"), ToolMode::Grouped);
     }
 
     #[test]

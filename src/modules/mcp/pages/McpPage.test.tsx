@@ -29,11 +29,19 @@ const invoke = vi.hoisted(() =>
           modules: args!.modules,
           tiers: args!.tiers,
           alwaysAllow: [],
+          toolMode: args!.toolMode,
           createdAt: "2026-11-21T10:00:00Z",
           lastUsedAt: null,
           revokedAt: null,
         };
         state.clients = [client];
+        return client;
+      }
+      case "mcp_client_update":
+      case "mcp_client_set_tool_mode": {
+        const clients = state.clients as Record<string, unknown>[];
+        const client = clients.find((c) => c.id === args!.id)!;
+        Object.assign(client, command === "mcp_client_update" ? { modules: args!.modules, tiers: args!.tiers } : { toolMode: args!.mode });
         return client;
       }
       case "mcp_connect_targets":
@@ -116,6 +124,7 @@ describe("McpPage", () => {
       name: "Claude Code",
       modules: null,
       tiers: ["read", "write", "destructive", "exec", "elevated"],
+      toolMode: "grouped",
     });
     const dialog = screen.getByRole("dialog", { name: "Connect Claude Code" });
     expect(within(dialog).getByText(/claude mcp add --scope user devspro/)).toBeDefined();
@@ -126,6 +135,55 @@ describe("McpPage", () => {
     await settle();
     expect(invoke).toHaveBeenCalledWith("mcp_connect", { id: "claude-code", agent: "claude-code" });
     expect(within(dialog).getByText("Added to Claude Code for every project.")).toBeDefined();
+  });
+
+  it("pairs an agent with the full tool layout when asked", async () => {
+    renderPage();
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Pair an agent" }));
+    const dialog = screen.getByRole("dialog", { name: "Pair an AI agent" });
+    expect(within(dialog).getByText(/About 16 tools/)).toBeDefined();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Full" }));
+    expect(within(dialog).getByText(/Every tool separately/)).toBeDefined();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Pair" }));
+    await settle();
+    expect(invoke).toHaveBeenCalledWith("mcp_client_pair", expect.objectContaining({ toolMode: "full" }));
+  });
+
+  it("shows each agent's tool layout and changes it", async () => {
+    state.clients = [
+      { id: "cursor", name: "Cursor", modules: null, tiers: ["read"], alwaysAllow: [], toolMode: "grouped", createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null },
+    ];
+    renderPage();
+    await settle();
+    expect(screen.getByRole("columnheader", { name: /Tools/ })).toBeDefined();
+    expect(screen.getByText("Grouped")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "What it may use…" }));
+    const dialog = screen.getByRole("dialog", { name: "What Cursor may use" });
+    const grouped = within(dialog).getByRole("radio", { name: "Grouped (recommended)" });
+    expect(grouped.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Full" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await settle();
+    expect(invoke).toHaveBeenCalledWith("mcp_client_set_tool_mode", { id: "cursor", mode: "full" });
+    expect(screen.getByText("Full")).toBeDefined();
+  });
+
+  it("doesn't touch the layout when only the scope changes", async () => {
+    state.clients = [
+      { id: "cursor", name: "Cursor", modules: null, tiers: ["read"], alwaysAllow: [], toolMode: "full", createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null },
+    ];
+    renderPage();
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "What it may use…" }));
+    const dialog = screen.getByRole("dialog", { name: "What Cursor may use" });
+    expect(within(dialog).getByRole("radio", { name: "Full" }).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await settle();
+    expect(invoke).toHaveBeenCalledWith("mcp_client_update", { id: "cursor", modules: null, tiers: ["read"] });
+    expect(invoke).not.toHaveBeenCalledWith("mcp_client_set_tool_mode", expect.anything());
   });
 
   it("turns on direct HTTP and shows its URL with a warning", async () => {
@@ -146,7 +204,7 @@ describe("McpPage", () => {
   it("reveals an agent's HTTP URL and token only when asked", async () => {
     state.status = { ...state.status, settings: { ...state.status.settings, direct_http: true } };
     state.clients = [
-      { id: "cursor", name: "Cursor", modules: null, tiers: ["read"], alwaysAllow: [], createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null },
+      { id: "cursor", name: "Cursor", modules: null, tiers: ["read"], alwaysAllow: [], toolMode: "grouped", createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null },
     ];
     renderPage();
     await settle();
@@ -171,7 +229,7 @@ describe("McpPage", () => {
 
   it("offers no HTTP connection while direct HTTP is off", async () => {
     state.clients = [
-      { id: "cursor", name: "Cursor", modules: null, tiers: ["read"], alwaysAllow: [], createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null },
+      { id: "cursor", name: "Cursor", modules: null, tiers: ["read"], alwaysAllow: [], toolMode: "grouped", createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null },
     ];
     renderPage();
     await settle();

@@ -3,7 +3,7 @@ import { modules as allModules } from "../../../app/ModuleRegistry";
 import { TIER_LABEL, type McpTier } from "../../../app/mcp";
 import { Button, Callout, Checkbox, Field, Modal, ModalFooter, SegmentedControl, Stack, TextInput } from "../../../ui";
 import { Bot } from "../../../ui/icons";
-import { DEFAULT_TIERS, OPTIONAL_MODULES, type McpClient } from "../api";
+import { DEFAULT_TIERS, OPTIONAL_MODULES, type McpClient, type ToolMode } from "../api";
 
 const TIER_ORDER: McpTier[] = ["read", "write", "destructive", "exec", "elevated", "secret"];
 
@@ -16,6 +16,11 @@ const TIER_HINT: Record<McpTier, string> = {
   secret: "Returns passwords. Also needs the switch on this page.",
 };
 
+const TOOL_MODE_HINT: Record<ToolMode, string> = {
+  grouped: "About 16 tools, one per area, each with an action. Uses far less of the agent's context.",
+  full: "Every tool separately. Lets the agent's own permission prompts allow each tool on its own.",
+};
+
 export const AGENT_PRESETS = ["Claude Code", "Codex CLI", "Gemini CLI", "Cursor", "Claude Desktop"];
 
 type Scope = "all" | "some";
@@ -24,6 +29,7 @@ export interface ScopeValue {
   name: string;
   modules: string[] | null;
   tiers: McpTier[];
+  toolMode: ToolMode;
 }
 
 /**
@@ -47,6 +53,7 @@ export function ScopeForm({
     new Set(client?.modules ?? allModules.filter((m) => !OPTIONAL_MODULES.includes(m.id)).map((m) => m.id)),
   );
   const [tiers, setTiers] = useState<Set<McpTier>>(new Set(client?.tiers ?? DEFAULT_TIERS));
+  const [toolMode, setToolMode] = useState<ToolMode>(client?.toolMode ?? "grouped");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -73,6 +80,7 @@ export function ScopeForm({
         name: name.trim(),
         modules: scope === "all" ? null : [...picked],
         tiers: TIER_ORDER.filter((t) => tiers.has(t)),
+        toolMode,
       });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -159,6 +167,21 @@ export function ScopeForm({
                 onChange={(on) => setTiers((s) => toggle(s, tier, on))}
               />
             ))}
+          </Stack>
+        </Field>
+
+        <Field label="Tool layout">
+          <Stack gap={2}>
+            <SegmentedControl<ToolMode>
+              ariaLabel="Tool layout"
+              value={toolMode}
+              onChange={setToolMode}
+              options={[
+                { value: "grouped", label: "Grouped (recommended)" },
+                { value: "full", label: "Full" },
+              ]}
+            />
+            <p className="field-hint">{TOOL_MODE_HINT[toolMode]}</p>
           </Stack>
         </Field>
 

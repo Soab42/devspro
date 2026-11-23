@@ -179,6 +179,7 @@ mod tests {
                 modules: modules.map(|m| m.into_iter().map(str::to_string).collect()),
                 tiers,
                 always_allow: Vec::new(),
+                tool_mode: Default::default(),
                 created_at: String::new(),
                 last_used_at: None,
                 revoked_at: None,

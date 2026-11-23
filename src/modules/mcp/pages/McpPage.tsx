@@ -35,6 +35,7 @@ import {
   revokeClient,
   saveSettings,
   setPaused,
+  setToolMode,
   updateClient,
   type AuditEntry,
   type LockMode,
@@ -111,12 +112,13 @@ export default function McpPage() {
 
   async function submitScope(value: ScopeValue) {
     if (form === "new") {
-      const client = await pairClient(value.name, value.modules, value.tiers);
+      const client = await pairClient(value.name, value.modules, value.tiers, value.toolMode);
       await clients.refresh();
       setForm(null);
       setConnectFor(client);
     } else if (form) {
       await updateClient(form.id, value.modules, value.tiers);
+      if (value.toolMode !== form.toolMode) await setToolMode(form.id, value.toolMode);
       await clients.refresh();
       setForm(null);
     }
@@ -170,6 +172,13 @@ export default function McpPage() {
         </Stack>
       ),
       priority: 3,
+    },
+    {
+      key: "layout",
+      header: "Tools",
+      render: (c) => (c.toolMode === "full" ? "Full" : "Grouped"),
+      sortValue: (c) => c.toolMode,
+      priority: 2,
     },
     { key: "used", header: "Last used", render: (c) => when(c.lastUsedAt), sortValue: (c) => c.lastUsedAt ?? "" },
     {

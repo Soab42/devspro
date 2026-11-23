@@ -24,6 +24,13 @@ export interface McpStatus {
   paused: boolean;
 }
 
+/**
+ * How an agent sees DevsPro's tools (matches `clients::ToolMode`): "grouped" is
+ * about 16 tools, one per area, each with an `action`; "full" is every tool on
+ * its own.
+ */
+export type ToolMode = "grouped" | "full";
+
 export interface McpClient {
   id: string;
   name: string;
@@ -31,6 +38,7 @@ export interface McpClient {
   modules: string[] | null;
   tiers: McpTier[];
   alwaysAllow: string[];
+  toolMode: ToolMode;
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
@@ -76,10 +84,12 @@ export const saveSettings = (settings: McpSettings) => invoke<McpStatus>("mcp_se
 export const setPaused = (paused: boolean) => invoke<void>("mcp_set_paused", { paused });
 
 export const listClients = () => invoke<McpClient[]>("mcp_clients_list");
-export const pairClient = (name: string, modules: string[] | null, tiers: McpTier[]) =>
-  invoke<McpClient>("mcp_client_pair", { name, modules, tiers });
+export const pairClient = (name: string, modules: string[] | null, tiers: McpTier[], toolMode: ToolMode) =>
+  invoke<McpClient>("mcp_client_pair", { name, modules, tiers, toolMode });
 export const updateClient = (id: string, modules: string[] | null, tiers: McpTier[]) =>
   invoke<McpClient>("mcp_client_update", { id, modules, tiers });
+export const setToolMode = (id: string, mode: ToolMode) =>
+  invoke<McpClient>("mcp_client_set_tool_mode", { id, mode });
 export const revokeClient = (id: string) => invoke<void>("mcp_client_revoke", { id });
 export const forgetAlwaysAllow = (id: string, tool: string | null) =>
   invoke<McpClient>("mcp_client_forget_always_allow", { id, tool });

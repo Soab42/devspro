@@ -10,8 +10,9 @@ Rust function the UI's `invoke()` reaches.
 ## Using it
 
 1. **MCP Server** page → turn on *Let AI agents use DevsPro*.
-2. **Pair an agent**: give it a name, choose which modules it may use and which
-   kinds of tool. Pairing creates a client with its own token.
+2. **Pair an agent**: give it a name, choose which modules it may use, which
+   kinds of tool, and the tool layout (grouped or full, below). Pairing creates
+   a client with its own token.
 3. **Connect**: DevsPro adds itself to the agent's MCP config (see below), or
    shows the command / JSON to add by hand.
 4. Restart the agent's session. DevsPro's tools appear; DevsPro itself starts in
@@ -39,6 +40,60 @@ agent ──stdio──▶ devspro --mcp-stdio --client <id>   (the bridge: no w
   with an `Origin` header or a foreign `Host`, and needs a paired client's
   token. It is DevsPro's own small API (`/v1/health`, `/v1/call`,
   `/v1/resource`), not MCP — except `/mcp` with direct HTTP on (below).
+
+## Tool layout: grouped or full
+
+Every tool on its own is ~167 definitions, about 32 000 tokens of the agent's
+context before it does anything. So by default (`mcp_clients.tool_mode =
+'grouped'`) an agent sees about 16 **grouped tools**, one per area, each taking
+an `action` and that action's `arguments` (`grouped.rs`):
+
+```json
+{ "name": "docker", "arguments": { "action": "logs", "arguments": { "container": "web", "tail": 100 } } }
+```
+
+| Group | Modules |
+|---|---|
+| `web_server` | nginx-ssl, hosts |
+| `docker` | docker |
+| `databases` | databases, data-browser |
+| `workers` / `scheduled` / `llm_traces` / `mail` / `redis` / `cleaner` / `ssh` / `sftp` / `http` | their module |
+| `system` | dashboard, processes, memory, logs |
+| `apps` | apps, ai, settings, remote-desktop |
+| `files` | file-manager, env-diff |
+
+`devspro_modules` stays a tool of its own.
+
+- **Action names** are the tool's name without the group's prefix
+  (`docker_list_containers` → `list_containers`, `workers_logs` → `logs`)
+  when that stays unique in the group; otherwise the full name
+  (`memory_snapshot` in `system`, `env_diff_read_file` in `files`). Names don't
+  depend on the client.
+- Each grouped tool's `action` enum, description and annotations come from the
+  actions **this client may use** (the same visibility as full mode: scope,
+  optional and switched-off modules, tiers, secrets); a group with none isn't
+  listed. `readOnlyHint` only if every action reads, `destructiveHint` if any
+  needs approval, `openWorldHint` if any runs commands.
+- `action: "help"` (optionally `arguments: {"actions": [...]}`) returns each
+  action's tool name, title, description, tier and argument schema. The bridge
+  answers it without starting DevsPro.
+- A call is translated to the real tool and takes exactly a direct call's path:
+  policy, approval (the dialog shows the real tool), "always allow" and the
+  activity log are all per real tool. An unknown action, or one the client may
+  not use, is a JSON-RPC `-32602` listing the valid ones.
+- A refusal for malformed arguments ("invalid arguments: …") comes back with
+  that action's schema, so the agent can fix it in one retry.
+- Real tool names are accepted too (tool descriptions mention them), when the
+  client may use the tool. Arguments put next to `action` instead of inside
+  `arguments` are understood.
+- The server's `instructions` explain the layout; prompts name tools the way
+  the client sees them ("`workers` action `logs`" or `workers_logs`).
+
+**Full** lists every tool separately, as before, which lets the agent's own
+permission prompts allow each tool on its own. The user picks the layout per
+agent when pairing or editing it (`mcp_client_set_tool_mode`); the change
+applies to the agent's next request. The bridge and direct HTTP share the same
+code (`agent.rs`: `AgentBackend` over a `Link`), so both follow it.
 
 ## Prompts and resources
 
@@ -169,6 +224,8 @@ another machine, and so is the executable path).
    handler that calls the module's existing command. Arguments are parsed into
    a `#[serde(deny_unknown_fields)]` struct with `registry::parse`.
 2. If a command's actions differ in risk, make two tools: a tool has one tier.
+   A tool of a new module also needs its module in a group (`grouped.rs`);
+   a test fails until it has one.
 3. Cap big outputs (`tail_lines`, a `limit`). Results over 100 000 characters
    are cut by the protocol layer anyway.
 4. If the module's page shows state the tool changes, add

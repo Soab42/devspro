@@ -11,16 +11,20 @@
 //!
 //! - `registry` + `tools/`: the catalog; `policy`: who may call what;
 //!   `clients`: paired agents and their tokens; `audit`: what they did.
+//! - `grouped`: by default an agent sees ~16 grouped tools (`docker` with an
+//!   `action`…) instead of every tool; per agent the user can choose "full".
 //! - `protocol`: MCP itself, dual-era (legacy `initialize` and 2026-07-28);
 //!   `prompts` and `resources`: the workflow prompts and resource templates.
 //! - Direct HTTP (Advanced, off by default): the same MCP session served by
 //!   the app at `/mcp`, for agents that can't start a process.
 
+mod agent;
 pub mod approval;
 pub mod audit;
 pub mod bridge;
 pub mod clients;
 pub mod connect;
+pub mod grouped;
 mod http;
 pub mod paths;
 pub mod policy;
@@ -180,7 +184,7 @@ impl server::Backend for AppBackend {
     }
 
     fn mcp(&self, token: &str, message: &str) -> Option<String> {
-        protocol::Session::new(DirectHttp { app: self, token }).handle_line(message)
+        protocol::Session::new(agent::AgentBackend(DirectHttp { app: self, token })).handle_line(message)
     }
 }
 
@@ -277,9 +281,10 @@ impl AppBackend {
     }
 }
 
-/// The MCP session's backend for a direct-HTTP client: lists come from the
-/// catalog and the client's scope, as in the bridge; calls and reads take
-/// `AppBackend`'s own path, so the policy is the same one.
+/// How a direct-HTTP client's session reaches the app: its scope from the
+/// app's own database, calls and reads through `AppBackend`'s own path, so
+/// the policy is the same one. Listing, grouping and routing are
+/// `agent::AgentBackend`'s, shared with the bridge.
 struct DirectHttp<'a> {
     app: &'a AppBackend,
     token: &'a str,
@@ -294,35 +299,19 @@ impl DirectHttp<'_> {
     }
 }
 
-impl protocol::Backend for DirectHttp<'_> {
-    fn list_tools(&mut self) -> Result<Vec<serde_json::Value>, String> {
-        Ok(registry::visible_tools(&self.scope()?))
+impl agent::Link for DirectHttp<'_> {
+    fn scope(&mut self) -> Result<policy::Scope, String> {
+        DirectHttp::scope(self)
     }
 
-    fn call_tool(&mut self, name: &str, arguments: serde_json::Value) -> protocol::CallOutcome {
+    fn call(&mut self, tool: &str, arguments: serde_json::Value) -> protocol::CallOutcome {
         use server::Backend;
-        self.app.call(self.token, name, arguments).into_call_outcome()
+        self.app.call(self.token, tool, arguments).into_call_outcome()
     }
 
-    fn list_prompts(&mut self) -> Result<Vec<serde_json::Value>, String> {
-        Ok(prompts::list(&self.scope()?))
-    }
-
-    fn get_prompt(&mut self, name: &str, arguments: &serde_json::Value) -> Result<serde_json::Value, (i64, String)> {
-        let scope = self.scope().map_err(|e| (protocol::INTERNAL_ERROR, e))?;
-        prompts::get(&scope, name, arguments)
-    }
-
-    fn list_resource_templates(&mut self) -> Result<Vec<serde_json::Value>, String> {
-        Ok(resources::visible_templates(&self.scope()?))
-    }
-
-    fn read_resource(&mut self, uri: &str) -> protocol::ResourceOutcome {
+    fn read(&mut self, uri: &str, mime_type: &str) -> protocol::ResourceOutcome {
         use server::Backend;
-        let Some((template, _)) = resources::parse(uri) else {
-            return protocol::ResourceOutcome::NotFound;
-        };
-        self.app.read_resource(self.token, uri).into_resource_outcome(template.mime_type)
+        self.app.read_resource(self.token, uri).into_resource_outcome(mime_type)
     }
 }
 
@@ -516,10 +505,30 @@ pub fn mcp_client_pair(
     name: String,
     modules: Option<Vec<String>>,
     tiers: Option<Vec<Tier>>,
+    tool_mode: Option<clients::ToolMode>,
 ) -> Result<clients::Client, String> {
     let dir = app_data(&app)?;
     let conn = db.0.lock().map_err(|e| e.to_string())?;
-    clients::pair(&conn, &dir, &name, modules, tiers.unwrap_or_else(|| Tier::DEFAULT_GRANT.to_vec()))
+    clients::pair(
+        &conn,
+        &dir,
+        &name,
+        modules,
+        tiers.unwrap_or_else(|| Tier::DEFAULT_GRANT.to_vec()),
+        tool_mode.unwrap_or_default(),
+    )
+}
+
+/// Grouped (about 16 tools with an `action`) or full (every tool on its own)
+/// for this agent. Takes effect on its next request.
+#[tauri::command(async)]
+pub fn mcp_client_set_tool_mode(
+    db: State<crate::db::Db>,
+    id: String,
+    mode: clients::ToolMode,
+) -> Result<clients::Client, String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    clients::set_tool_mode(&conn, &id, mode)
 }
 
 #[tauri::command(async)]
