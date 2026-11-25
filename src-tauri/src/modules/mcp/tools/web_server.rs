@@ -545,7 +545,9 @@ pub fn tools() -> Vec<Tool> {
             name: "ssl_ca_status",
             title: "Local root CA status",
             description: "Whether DevsPro's local root certificate authority (which signs every site's HTTPS \
-                          certificate) exists, and when it expires.",
+                          certificate) exists, when it expires, and whether the OS trust store trusts it: \
+                          `trusted` (null where it can't be checked) and `trusted_in` (Windows: LocalMachine\\Root \
+                          or CurrentUser\\Root; Linux: the system bundle). Not trusted: ssl_ca_install.",
             module: MODULE,
             tier: Tier::Read,
             input_schema: no_arguments,

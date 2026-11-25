@@ -36,8 +36,9 @@ const MAX_RESULT_CHARS: usize = 100_000;
 
 pub const INSTRUCTIONS: &str = "DevsPro is the local development environment manager on this machine: \
 web server and HTTPS sites, Docker, databases, background workers, scheduled tasks, LLM trace collector, \
-mail catcher, Redis, processes and more. Use these tools to see and change that environment instead of \
-editing its files or running its commands yourself. Each tool belongs to one DevsPro module; the user \
+mail catcher, Redis, processes and more. For anything in that environment, use these tools first instead of \
+running shell commands or editing its files yourself; use the shell only when no tool covers it or a call \
+fails. Each tool belongs to one DevsPro module; the user \
 decides which modules and which kinds of tools you may use. Destructive tools and tools that run commands \
 ask the user to approve each call. If a call fails because DevsPro closed or restarted, check the current \
 state with a list tool before retrying, since the first attempt may have completed.";

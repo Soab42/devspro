@@ -6,6 +6,8 @@ use serde_json::{json, Value};
 /// Default and ceiling for how many ports one call returns.
 const DEFAULT_LIMIT: usize = 100;
 const MAX_LIMIT: usize = 1000;
+/// A command line is cut after this many characters, to keep the list compact.
+const MAX_COMMAND_CHARS: usize = 300;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -53,9 +55,9 @@ pub fn tools() -> Vec<Tool> {
             name: "ports_list",
             title: "List listening ports",
             description: "Every listening TCP port on this machine with the process that owns it: port, address, \
-                          pid, process name and (on Linux) the full command line — e.g. to find the forgotten dev \
-                          server holding a port. Filter with port or search; `total` says how many matched before \
-                          the limit. macOS returns nothing yet.",
+                          pid, process name and its command line where the OS lets DevsPro read it (cut at 300 \
+                          characters) — e.g. to find the forgotten dev server holding a port. Filter with port or \
+                          search; `total` says how many matched before the limit. macOS returns nothing yet.",
             module: "processes",
             tier: Tier::Read,
             input_schema: list_schema,
@@ -77,6 +79,11 @@ pub fn tools() -> Vec<Tool> {
                 ports.sort_by_key(|p| p.port);
                 let total = ports.len();
                 ports.truncate(a.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT));
+                for port in &mut ports {
+                    if let Some(command) = port.command.as_mut().filter(|c| c.chars().count() > MAX_COMMAND_CHARS) {
+                        *command = command.chars().take(MAX_COMMAND_CHARS).collect::<String>() + "…";
+                    }
+                }
                 Ok(json!({ "total": total, "ports": to_value(ports)? }))
             },
         },

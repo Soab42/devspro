@@ -42,6 +42,17 @@ pub fn is_mcp_stdio_launch() -> bool {
     mcp::has_flag(&std::env::args().collect::<Vec<_>>(), mcp::STDIO_FLAG)
 }
 
+/// Whether this process was started as Claude Code's "Enforce DevsPro first"
+/// hook (`--mcp-guard`, see `modules/mcp/guard.rs`).
+pub fn is_mcp_guard_launch() -> bool {
+    mcp::has_flag(&std::env::args().collect::<Vec<_>>(), mcp::guard::GUARD_FLAG)
+}
+
+/// Runs the guard once; returns the exit code (2 blocks the tool call).
+pub fn run_mcp_guard() -> i32 {
+    mcp::guard::run()
+}
+
 /// Runs the MCP stdio bridge to completion; returns the exit code.
 pub fn run_mcp_bridge() -> i32 {
     mcp::bridge::run()
@@ -492,6 +503,7 @@ pub fn run() {
             mcp::mcp_client_pair,
             mcp::mcp_client_update,
             mcp::mcp_client_set_tool_mode,
+            mcp::mcp_client_set_enforce,
             mcp::mcp_client_revoke,
             mcp::mcp_audit_recent,
             mcp::mcp_client_forget_always_allow,

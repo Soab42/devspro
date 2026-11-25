@@ -149,6 +149,8 @@ mod tests {
             tiers: Tier::DEFAULT_GRANT.to_vec(),
             always_allow: Vec::new(),
             tool_mode: Default::default(),
+            enforce: false,
+            agent: None,
             created_at: String::new(),
             last_used_at: None,
             revoked_at: None,

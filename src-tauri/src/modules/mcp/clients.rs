@@ -4,6 +4,7 @@
 //! only its SHA-256, which is enough because the token is 32 random bytes.
 //! Revoking deletes the file and marks the row, so the next call is refused.
 
+use super::connect::Agent;
 use super::paths;
 use super::registry::Tier;
 use rand_core::{OsRng, RngCore};
@@ -49,6 +50,10 @@ pub const MIGRATION_MCP_ALWAYS_ALLOW: &str =
 /// grouped too.
 pub const MIGRATION_MCP_TOOL_MODE: &str =
     "ALTER TABLE mcp_clients ADD COLUMN tool_mode TEXT NOT NULL DEFAULT 'grouped';";
+
+/// Appended to `db::later_migrations` after `MIGRATION_MCP_TOOL_MODE`:
+/// whether "Enforce DevsPro first" is on for the client (see `enforce`).
+pub const MIGRATION_MCP_ENFORCE: &str = "ALTER TABLE mcp_clients ADD COLUMN enforce INTEGER NOT NULL DEFAULT 0;";
 
 /// How an agent sees DevsPro's tools (see `grouped`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,6 +103,12 @@ pub struct Client {
     /// Tools that run without asking each time (the user chose "Always allow").
     pub always_allow: Vec<String>,
     pub tool_mode: ToolMode,
+    /// "Enforce DevsPro first": the agent's own config carries DevsPro's rule
+    /// (and, for Claude Code, the guard hook). See `enforce`.
+    pub enforce: bool,
+    /// Which agent this is, from its name ("Claude Code" → claude-code); None
+    /// for a name DevsPro doesn't recognise.
+    pub agent: Option<Agent>,
     pub created_at: String,
     pub last_used_at: Option<String>,
     pub revoked_at: Option<String>,
@@ -158,20 +169,23 @@ pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 48 && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-const COLUMNS: &str = "id, name, modules, tiers, created_at, last_used_at, revoked_at, always_allow, tool_mode";
+const COLUMNS: &str = "id, name, modules, tiers, created_at, last_used_at, revoked_at, always_allow, tool_mode, enforce";
 
 fn row_to_client(row: &rusqlite::Row) -> rusqlite::Result<Client> {
     let modules: Option<String> = row.get(2)?;
     let tiers: String = row.get(3)?;
     let always: String = row.get(7)?;
     let tool_mode: String = row.get(8)?;
+    let name: String = row.get(1)?;
     Ok(Client {
         id: row.get(0)?,
-        name: row.get(1)?,
+        agent: Agent::from_client_name(&name),
+        name,
         modules: modules.and_then(|m| serde_json::from_str(&m).ok()),
         tiers: serde_json::from_str(&tiers).unwrap_or_default(),
         always_allow: serde_json::from_str(&always).unwrap_or_default(),
         tool_mode: ToolMode::parse(&tool_mode),
+        enforce: row.get::<_, i64>(9)? != 0,
         created_at: row.get(4)?,
         last_used_at: row.get(5)?,
         revoked_at: row.get(6)?,
@@ -346,6 +360,16 @@ pub fn set_tool_mode(conn: &Connection, id: &str, mode: ToolMode) -> Result<Clie
     get(conn, id)?.ok_or_else(|| format!("no agent \"{id}\""))
 }
 
+pub fn set_enforce(conn: &Connection, id: &str, on: bool) -> Result<Client, String> {
+    let changed = conn
+        .execute("UPDATE mcp_clients SET enforce = ?2 WHERE id = ?1", params![id, on as i64])
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err(format!("no agent \"{id}\""));
+    }
+    get(conn, id)?.ok_or_else(|| format!("no agent \"{id}\""))
+}
+
 pub fn revoke(conn: &Connection, app_data: &Path, id: &str) -> Result<(), String> {
     conn.execute(
         "UPDATE mcp_clients SET revoked_at = ?2 WHERE id = ?1 AND revoked_at IS NULL",
@@ -471,6 +495,20 @@ mod tests {
         assert_eq!(get(&conn, "old").unwrap().unwrap().tool_mode, ToolMode::Grouped);
         assert_eq!(serde_json::to_value(ToolMode::Full).unwrap(), "full");
         assert_eq!(ToolMode::parse("nonsense"), ToolMode::Grouped);
+    }
+
+    #[test]
+    fn enforce_is_off_by_default_and_the_agent_comes_from_the_name() {
+        let conn = test_db();
+        let (client, _) = insert(&conn, "Claude Code", None, vec![Tier::Read], ToolMode::Grouped).unwrap();
+        assert!(!client.enforce);
+        assert_eq!(client.agent, Some(Agent::ClaudeCode));
+        assert!(set_enforce(&conn, "claude-code", true).unwrap().enforce);
+        assert!(!set_enforce(&conn, "claude-code", false).unwrap().enforce);
+        assert!(set_enforce(&conn, "nobody", true).is_err());
+        let (custom, _) = insert(&conn, "My bot", None, vec![Tier::Read], ToolMode::Grouped).unwrap();
+        assert_eq!(custom.agent, None);
+        assert_eq!(serde_json::to_value(&client).unwrap()["agent"], "claude-code");
     }
 
     #[test]

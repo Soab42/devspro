@@ -30,6 +30,8 @@ const invoke = vi.hoisted(() =>
           tiers: args!.tiers,
           alwaysAllow: [],
           toolMode: args!.toolMode,
+          enforce: false,
+          agent: "claude-code",
           createdAt: "2026-11-21T10:00:00Z",
           lastUsedAt: null,
           revokedAt: null,
@@ -42,6 +44,12 @@ const invoke = vi.hoisted(() =>
         const clients = state.clients as Record<string, unknown>[];
         const client = clients.find((c) => c.id === args!.id)!;
         Object.assign(client, command === "mcp_client_update" ? { modules: args!.modules, tiers: args!.tiers } : { toolMode: args!.mode });
+        return client;
+      }
+      case "mcp_client_set_enforce": {
+        const clients = state.clients as Record<string, unknown>[];
+        const client = clients.find((c) => c.id === args!.id)!;
+        Object.assign(client, { enforce: args!.enabled });
         return client;
       }
       case "mcp_connect_targets":
@@ -152,7 +160,7 @@ describe("McpPage", () => {
 
   it("shows each agent's tool layout and changes it", async () => {
     state.clients = [
-      { id: "cursor", name: "Cursor", modules: null, tiers: ["read"], alwaysAllow: [], toolMode: "grouped", createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null },
+      { id: "cursor", name: "Cursor", modules: null, tiers: ["read"], alwaysAllow: [], toolMode: "grouped", enforce: false, agent: "cursor", createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null },
     ];
     renderPage();
     await settle();
@@ -172,7 +180,7 @@ describe("McpPage", () => {
 
   it("doesn't touch the layout when only the scope changes", async () => {
     state.clients = [
-      { id: "cursor", name: "Cursor", modules: null, tiers: ["read"], alwaysAllow: [], toolMode: "full", createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null },
+      { id: "cursor", name: "Cursor", modules: null, tiers: ["read"], alwaysAllow: [], toolMode: "full", enforce: false, agent: "cursor", createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null },
     ];
     renderPage();
     await settle();
@@ -184,6 +192,40 @@ describe("McpPage", () => {
     await settle();
     expect(invoke).toHaveBeenCalledWith("mcp_client_update", { id: "cursor", modules: null, tiers: ["read"] });
     expect(invoke).not.toHaveBeenCalledWith("mcp_client_set_tool_mode", expect.anything());
+    expect(invoke).not.toHaveBeenCalledWith("mcp_client_set_enforce", expect.anything());
+  });
+
+  it("turns on Enforce DevsPro first for a Claude Code agent", async () => {
+    state.clients = [
+      { id: "claude-code", name: "Claude Code", modules: null, tiers: ["read"], alwaysAllow: [], toolMode: "grouped", enforce: false, agent: "claude-code", createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null },
+    ];
+    renderPage();
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "What it may use…" }));
+    const dialog = screen.getByRole("dialog", { name: "What Claude Code may use" });
+    const enforce = within(dialog).getByRole("switch", { name: "Enforce DevsPro first" }) as HTMLButtonElement;
+    expect(enforce.disabled).toBe(false);
+    expect(within(dialog).getByText(/~\/\.claude\/CLAUDE\.md/)).toBeDefined();
+    fireEvent.click(enforce);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await settle();
+    expect(invoke).toHaveBeenCalledWith("mcp_client_set_enforce", { id: "claude-code", enabled: true });
+    expect(screen.getByText("enforced")).toBeDefined();
+  });
+
+  it("explains why Enforce DevsPro first isn't available for Cursor", async () => {
+    state.clients = [
+      { id: "cursor", name: "Cursor", modules: null, tiers: ["read"], alwaysAllow: [], toolMode: "grouped", enforce: false, agent: "cursor", createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null },
+    ];
+    renderPage();
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "What it may use…" }));
+    const dialog = screen.getByRole("dialog", { name: "What Cursor may use" });
+    const enforce = within(dialog).getByRole("switch", { name: "Enforce DevsPro first" }) as HTMLButtonElement;
+    expect(enforce.disabled).toBe(true);
+    expect(within(dialog).getByText(/no user-wide instructions file/)).toBeDefined();
   });
 
   it("turns on direct HTTP and shows its URL with a warning", async () => {
@@ -204,7 +246,7 @@ describe("McpPage", () => {
   it("reveals an agent's HTTP URL and token only when asked", async () => {
     state.status = { ...state.status, settings: { ...state.status.settings, direct_http: true } };
     state.clients = [
-      { id: "cursor", name: "Cursor", modules: null, tiers: ["read"], alwaysAllow: [], toolMode: "grouped", createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null },
+      { id: "cursor", name: "Cursor", modules: null, tiers: ["read"], alwaysAllow: [], toolMode: "grouped", enforce: false, agent: "cursor", createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null },
     ];
     renderPage();
     await settle();
@@ -229,7 +271,7 @@ describe("McpPage", () => {
 
   it("offers no HTTP connection while direct HTTP is off", async () => {
     state.clients = [
-      { id: "cursor", name: "Cursor", modules: null, tiers: ["read"], alwaysAllow: [], toolMode: "grouped", createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null },
+      { id: "cursor", name: "Cursor", modules: null, tiers: ["read"], alwaysAllow: [], toolMode: "grouped", enforce: false, agent: "cursor", createdAt: "2026-11-21T10:00:00Z", lastUsedAt: null, revokedAt: null },
     ];
     renderPage();
     await settle();

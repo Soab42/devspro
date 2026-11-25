@@ -163,6 +163,9 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_ProcessStatus",
     "Win32_System_Services",
     "Wdk_Foundation",
+    # Whether DevsPro's local CA is in the Windows Root store
+    # (src/modules/nginx_ssl/ca/mod.rs), read-only.
+    "Win32_Security_Cryptography",
 ] }
 # Windows Hello for the lock screen (src/auth/hello.rs): WinRT's
 # UserConsentVerifier, put over our window through its interop interface. The

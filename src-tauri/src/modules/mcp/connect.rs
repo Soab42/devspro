@@ -41,6 +41,27 @@ impl Agent {
         }
     }
 
+    /// Which agent a paired client is, from the name it was paired under (the
+    /// pairing form's presets; "Claude Code (work)" counts too). None for a
+    /// name of the user's own.
+    pub fn from_client_name(name: &str) -> Option<Agent> {
+        let slug = super::clients::slug(name);
+        let is = |prefix: &str| slug == prefix || slug.starts_with(&format!("{prefix}-"));
+        if is("claude-code") {
+            Some(Agent::ClaudeCode)
+        } else if is("claude-desktop") {
+            Some(Agent::ClaudeDesktop)
+        } else if is("codex") {
+            Some(Agent::Codex)
+        } else if is("gemini") {
+            Some(Agent::GeminiCli)
+        } else if is("cursor") {
+            Some(Agent::Cursor)
+        } else {
+            None
+        }
+    }
+
     /// The CLI used to register, for agents that have one.
     fn cli(self) -> Option<&'static str> {
         match self {
@@ -61,7 +82,7 @@ pub fn server_command(client_id: &str) -> Result<(String, Vec<String>), String> 
     ))
 }
 
-fn home() -> Option<PathBuf> {
+pub(super) fn home() -> Option<PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }
 
@@ -328,6 +349,18 @@ mod tests {
         std::fs::write(&commented, original).unwrap();
         assert!(merge_json_config(&commented, json!({})).unwrap_err().contains("plain JSON"));
         assert_eq!(std::fs::read_to_string(&commented).unwrap(), original);
+    }
+
+    #[test]
+    fn agents_are_recognised_from_the_pairing_name() {
+        assert_eq!(Agent::from_client_name("Claude Code"), Some(Agent::ClaudeCode));
+        assert_eq!(Agent::from_client_name("Claude Code (work)"), Some(Agent::ClaudeCode));
+        assert_eq!(Agent::from_client_name("Claude Desktop"), Some(Agent::ClaudeDesktop));
+        assert_eq!(Agent::from_client_name("Codex CLI"), Some(Agent::Codex));
+        assert_eq!(Agent::from_client_name("Gemini CLI"), Some(Agent::GeminiCli));
+        assert_eq!(Agent::from_client_name("Cursor"), Some(Agent::Cursor));
+        assert_eq!(Agent::from_client_name("Claude"), None);
+        assert_eq!(Agent::from_client_name("Codexy"), None);
     }
 
     #[test]

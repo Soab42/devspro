@@ -61,7 +61,7 @@ pub fn run() -> i32 {
 }
 
 /// `--client <id>` or `--client=<id>`.
-fn client_arg(args: &[String]) -> Option<String> {
+pub(super) fn client_arg(args: &[String]) -> Option<String> {
     let mut iter = args.iter().skip(1);
     while let Some(arg) = iter.next() {
         if arg == "--client" {
@@ -99,7 +99,7 @@ impl BridgeBackend {
     fn scope(&self) -> Result<policy::Scope, String> {
         let app_data = self.app_data()?;
         let token = self.token(&app_data)?;
-        let conn = open_database(&app_data)?;
+        let conn = open_current_database(&app_data)?;
         super::load_scope(&conn, &app_data, &token)?.ok_or_else(|| REVOKED.to_string())
     }
 }
@@ -146,8 +146,26 @@ impl BridgeBackend {
     }
 }
 
+/// The database with this build's schema. Right after an update the file can
+/// still have the old one (the app migrates it when it starts, and the bridge
+/// never writes it), so start the app and wait for it to catch up.
+fn open_current_database(app_data: &Path) -> Result<rusqlite::Connection, String> {
+    let conn = open_database(app_data)?;
+    if crate::db::is_current(&conn).unwrap_or(true) {
+        return Ok(conn);
+    }
+    drop(conn);
+    ensure_running(app_data)?;
+    let conn = open_database(app_data)?;
+    if crate::db::is_current(&conn).unwrap_or(true) {
+        Ok(conn)
+    } else {
+        Err("DevsPro was updated but the running copy is the old version; ask the user to quit and reopen DevsPro".into())
+    }
+}
+
 /// Read-only: the bridge never writes the app's database.
-fn open_database(app_data: &Path) -> Result<rusqlite::Connection, String> {
+pub(super) fn open_database(app_data: &Path) -> Result<rusqlite::Connection, String> {
     let file = paths::database_file(app_data);
     if !file.exists() {
         return Err("DevsPro hasn't been set up on this machine yet; open it once first".into());

@@ -216,6 +216,67 @@ JSON (comments) is left alone with the snippet shown instead.
 Pairings are per machine: backups don't carry them (a token is useless on
 another machine, and so is the executable path).
 
+## Enforce DevsPro first (per agent, off by default)
+
+Agents tend to reach for the shell (`netstat`, `curl`, reading the hosts file)
+even when a DevsPro tool does the job. **What it may use… → Enforce DevsPro
+first** writes DevsPro's preference into the agent's *own* config (`enforce.rs`);
+the agent is recognised from the name it was paired under.
+
+| Agent | What is written |
+|---|---|
+| Claude Code | A `PreToolUse` hook in `~/.claude/settings.json` (matcher `Bash\|PowerShell\|Read\|Grep\|Glob\|WebFetch`, command `"<exe>" --mcp-guard --client <id>`) and a marked block in `~/.claude/CLAUDE.md` |
+| Codex CLI | The block in `~/.codex/AGENTS.md` |
+| Gemini CLI | The block in `~/.gemini/GEMINI.md` |
+| Cursor, Claude Desktop | Not supported (no user-wide instructions file); the switch is disabled |
+
+`CLAUDE_CONFIG_DIR` and `CODEX_HOME` are honoured. The block sits between
+`<!-- devspro:enforce:start -->` and `<!-- devspro:enforce:end -->` and says,
+in under 90 words, what DevsPro manages and to use its tools (with
+`{"action":"help"}`) rather than shell commands, falling back to the shell only
+when DevsPro has no matching action or fails. Every other setting and hook is
+kept; our hook is the one whose command has `--mcp-guard --client <id>`.
+Before DevsPro's first change to a file it is copied to
+`<file>.devspro-backup` (an existing backup is kept). Turning it off, or
+revoking the agent, removes exactly the hook entry and the block (the block
+stays while another agent of the same kind still enforces); a file DevsPro
+created and that is empty again is deleted. Both directions are idempotent.
+
+### The guard (`--mcp-guard`)
+
+`devspro.exe --mcp-guard --client <id>` (`guard.rs`) is checked in `main.rs`
+next to `--mcp-stdio`, so it starts no window, runtime or app. It reads Claude
+Code's hook JSON from stdin and, when a call matches a rule, exits **2** with
+one line naming the tool, e.g.:
+
+```
+DevsPro manages listening ports and the processes holding them here. Use mcp__devspro__system (action ports_list; {"action":"help"} lists actions). If it has no matching action or fails, re-run this command with the comment "# devspro: <reason>" appended.
+```
+
+Rules: commands (where a shell would run them, so `git commit -m "…docker…"`
+and heredoc bodies don't count) — docker, redis-cli, psql/mysql/mongosh/sqlcmd,
+pg_dump/mysqldump, nginx/httpd, mkcert, `certutil -store`/`Cert:\`,
+netstat/lsof/ss/Get-NetTCPConnection, tasklist/Get-Process/ps/top,
+taskkill/Stop-Process/kill, systeminfo/Get-CimInstance/wmic/uname/free,
+curl/wget/Invoke-WebRequest, ssh-keygen, sftp/scp, nvm, crontab/schtasks,
+du and `Get-ChildItem -Recurse | Measure-Object -Sum`; paths — the hosts file
+and `~/.ssh` (also for Read/Grep/Glob); WebFetch only for local URLs
+(localhost, 127.x, `*.test`), since reading the web stays WebFetch's job.
+
+It **allows** (exit 0) everything else, and also when: the command contains
+`# devspro:` (the escape hatch); the input can't be parsed; MCP is off or
+paused; the client is unknown, revoked or no longer enforced; the matching tool
+isn't visible to that client (module out of scope or switched off, tier not
+granted — `policy::Scope::tool_visible`); or anything fails. It reads only
+`mcp/settings.json`, the `paused` marker and the database (read-only), and only
+after a rule matched.
+
+Try it by hand:
+
+```
+echo '{"tool_name":"Bash","tool_input":{"command":"netstat -ano"}}' | "<exe>" --mcp-guard --client claude-code; echo "exit $?"
+```
+
 ## Adding a tool
 
 1. Add it to `src-tauri/src/modules/mcp/tools/<module>.rs`: a `Tool` with a

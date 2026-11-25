@@ -4,12 +4,11 @@
 //! install`; a Gradle daemon as `java.exe ... GradleDaemon`).
 
 use super::Proc;
-use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation};
-use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, INVALID_HANDLE_VALUE, UNICODE_STRING};
+use crate::modules::processes::command_line_wide as command_line;
+use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
-use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
 
 /// Only these get their command line read; the rest are matched by name.
@@ -57,45 +56,6 @@ fn comm_of(exe: &str) -> String {
 fn from_wide_nul(units: &[u16]) -> String {
     let end = units.iter().position(|&u| u == 0).unwrap_or(units.len());
     String::from_utf16_lossy(&units[..end])
-}
-
-/// The process's full command line. Needs only PROCESS_QUERY_LIMITED_INFORMATION,
-/// which any process of the same user grants.
-fn command_line(pid: u32) -> Option<Vec<u16>> {
-    // SAFETY: plain call; the handle is checked and closed on every path out.
-    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-    if process.is_null() {
-        return None;
-    }
-    let result = (|| {
-        let mut needed: u32 = 0;
-        // SAFETY: a zero-length query only reports the size it needs.
-        unsafe { NtQueryInformationProcess(process, ProcessCommandLineInformation, std::ptr::null_mut(), 0, &mut needed) };
-        if needed == 0 {
-            return None;
-        }
-        // u64s, so the UNICODE_STRING header at the front is properly aligned.
-        let mut buf = vec![0u64; (needed as usize).div_ceil(8)];
-        // SAFETY: `buf` is writable for `needed` bytes and outlives the call.
-        let status = unsafe {
-            NtQueryInformationProcess(process, ProcessCommandLineInformation, buf.as_mut_ptr().cast(), needed, &mut needed)
-        };
-        if status < 0 {
-            return None;
-        }
-        // SAFETY: on success the buffer starts with a UNICODE_STRING whose
-        // Buffer points at `Length` bytes inside `buf`, which is still alive.
-        unsafe {
-            let header = &*(buf.as_ptr() as *const UNICODE_STRING);
-            if header.Buffer.is_null() {
-                return None;
-            }
-            Some(std::slice::from_raw_parts(header.Buffer, header.Length as usize / 2).to_vec())
-        }
-    })();
-    // SAFETY: the process handle is ours and closed exactly once.
-    unsafe { CloseHandle(process) };
-    result
 }
 
 /// Splits a command line the way the C runtime would.

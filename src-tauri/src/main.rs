@@ -8,5 +8,10 @@ fn main() {
     if devspro_lib::is_mcp_stdio_launch() {
         std::process::exit(devspro_lib::run_mcp_bridge());
     }
+    // Claude Code's PreToolUse hook for "Enforce DevsPro first": one quick
+    // answer per tool call, also without Tauri (see modules/mcp/guard.rs).
+    if devspro_lib::is_mcp_guard_launch() {
+        std::process::exit(devspro_lib::run_mcp_guard());
+    }
     devspro_lib::run()
 }

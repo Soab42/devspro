@@ -34,6 +34,7 @@ import {
   recentActivity,
   revokeClient,
   saveSettings,
+  setEnforce,
   setPaused,
   setToolMode,
   updateClient,
@@ -119,6 +120,7 @@ export default function McpPage() {
     } else if (form) {
       await updateClient(form.id, value.modules, value.tiers);
       if (value.toolMode !== form.toolMode) await setToolMode(form.id, value.toolMode);
+      if (value.enforce !== form.enforce) await setEnforce(form.id, value.enforce);
       await clients.refresh();
       setForm(null);
     }
@@ -126,7 +128,7 @@ export default function McpPage() {
 
   async function revoke(client: McpClient) {
     const ok = await confirmAction(
-      `${client.name} loses access at once: its next call is refused. Its entry stays in the agent's own configuration until you remove it there.`,
+      `${client.name} loses access at once: its next call is refused. Its entry stays in the agent's own configuration until you remove it there${client.enforce ? "; what Enforce DevsPro first added there is removed now" : ""}.`,
       { title: `Revoke ${client.name}?`, confirmLabel: "Revoke", danger: true },
     );
     if (ok) await run(async () => {
@@ -176,7 +178,16 @@ export default function McpPage() {
     {
       key: "layout",
       header: "Tools",
-      render: (c) => (c.toolMode === "full" ? "Full" : "Grouped"),
+      render: (c) => (
+        <Stack direction="row" gap={1} align="center" wrap>
+          {c.toolMode === "full" ? "Full" : "Grouped"}
+          {c.enforce && (
+            <Badge size="sm" tone="info">
+              enforced
+            </Badge>
+          )}
+        </Stack>
+      ),
       sortValue: (c) => c.toolMode,
       priority: 2,
     },

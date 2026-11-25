@@ -117,13 +117,15 @@ pub fn tools() -> Vec<Tool> {
             title: "Check a Redis server",
             description: "Connects to a Redis server (default 127.0.0.1:6379, db 0) and returns its version, \
                           uptime, memory use, client count and how many keys the selected db holds. Call this \
-                          first to check the connection settings that every redis_ tool takes.",
+                          first to check the connection settings that every redis_ tool takes. A failure says \
+                          why: nothing listening on host:port, an auth error, or another error.",
             module: "redis",
             tier: Tier::Read,
             input_schema: conn_schema,
             handler: |_app, args| {
                 let a: ConnArgs = parse(args)?;
-                redis::redis_ping(a.conn()).and_then(to_value)
+                let conn = a.conn();
+                redis::redis_ping(conn.clone()).map_err(|e| redis::ping_failure(&conn, &e)).and_then(to_value)
             },
         },
         Tool {

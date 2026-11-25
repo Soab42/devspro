@@ -24,7 +24,9 @@ pub mod audit;
 pub mod bridge;
 pub mod clients;
 pub mod connect;
+pub mod enforce;
 pub mod grouped;
+pub mod guard;
 mod http;
 pub mod paths;
 pub mod policy;
@@ -531,6 +533,30 @@ pub fn mcp_client_set_tool_mode(
     clients::set_tool_mode(&conn, &id, mode)
 }
 
+/// "Enforce DevsPro first" for this agent: writes (or removes) DevsPro's rule
+/// in the agent's own instructions file and, for Claude Code, the guard hook
+/// (see `enforce`).
+#[tauri::command(async)]
+pub fn mcp_client_set_enforce(db: State<crate::db::Db>, id: String, enabled: bool) -> Result<clients::Client, String> {
+    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let client = clients::get(&conn, &id)?.ok_or_else(|| format!("no agent \"{id}\""))?;
+    if enabled && !client.active() {
+        return Err(format!("{} was revoked", client.name));
+    }
+    set_enforcement(&conn, &client, enabled)
+}
+
+fn set_enforcement(conn: &rusqlite::Connection, client: &clients::Client, on: bool) -> Result<clients::Client, String> {
+    let agent = enforce::support(client.agent)?;
+    // Another agent of the same kind that still enforces shares the rule block.
+    let shared = clients::list(conn)?
+        .iter()
+        .any(|c| c.id != client.id && c.active() && c.enforce && c.agent == Some(agent));
+    let exe = std::env::current_exe().map_err(|e| format!("could not find DevsPro's executable: {e}"))?;
+    enforce::apply(&enforce::ConfigDirs::real()?, agent, &client.id, on, shared, &exe)?;
+    clients::set_enforce(conn, &client.id, on)
+}
+
 #[tauri::command(async)]
 pub fn mcp_client_update(
     db: State<crate::db::Db>,
@@ -546,6 +572,12 @@ pub fn mcp_client_update(
 pub fn mcp_client_revoke(app: AppHandle, db: State<crate::db::Db>, id: String) -> Result<(), String> {
     let dir = app_data(&app)?;
     let conn = db.0.lock().map_err(|e| e.to_string())?;
+    // What "Enforce DevsPro first" wrote into the agent's config goes with it.
+    if let Some(client) = clients::get(&conn, &id)?.filter(|c| c.enforce) {
+        if let Err(e) = set_enforcement(&conn, &client, false) {
+            eprintln!("MCP: could not remove {}'s enforcement: {e}", client.id);
+        }
+    }
     clients::revoke(&conn, &dir, &id)?;
     drop(conn);
     // Its open connections go with it, rather than idling out.

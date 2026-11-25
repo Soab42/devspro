@@ -43,8 +43,9 @@ pub const GROUPS: &[Group] = &[
     Group {
         name: "web_server",
         title: "Web server & local sites",
-        summary: "DevsPro's web server (nginx/Apache), local HTTPS sites (*.test), the local CA, PHP versions, \
-                  ports, tunnels, project scaffolding and the hosts file.",
+        summary: "DevsPro's web server (nginx/Apache), local HTTPS sites (*.test), the local CA and whether it \
+                  is trusted, PHP versions, ports, tunnels, project scaffolding, and the hosts file (read, add, \
+                  remove entries).",
         modules: &["nginx-ssl", "hosts"],
         strip: &["webserver_"],
     },
@@ -101,29 +102,32 @@ pub const GROUPS: &[Group] = &[
     Group {
         name: "system",
         title: "System",
-        summary: "This machine: system info, ports and processes, memory and services, log files.",
+        summary: "This machine: system info (OS, CPU, memory, disks), listening ports and what is on port N \
+                  (process, pid, command line), processes and the most memory-hungry ones, services, log files.",
         modules: &["dashboard", "processes", "memory", "logs"],
         strip: &["system_"],
     },
     Group {
         name: "cleaner",
         title: "Cleaner",
-        summary: "Disk cleaner: scans, large files, folder sizes, cleaning, history and settings.",
+        summary: "Disk usage and cleanup: biggest folders (folder sizes) and large files, cache scans, cleaning, \
+                  history and settings.",
         modules: &["cleaner"],
         strip: &["cleaner_"],
     },
     Group {
         name: "apps",
         title: "Apps & DevsPro",
-        summary: "Developer apps and runtimes (install, versions, nvm), AI agents, DevsPro updates, remote \
-                  desktops.",
+        summary: "Developer apps and runtimes: what is installed and its version, installs, Node versions via \
+                  nvm (.nvmrc), AI agents, DevsPro updates, remote desktops.",
         modules: &["apps", "ai", "settings", "remote-desktop"],
         strip: &["apps_"],
     },
     Group {
         name: "ssh",
         title: "SSH",
-        summary: "Saved SSH hosts, SSH keys and ~/.ssh/config.",
+        summary: "Saved SSH hosts, SSH keys in ~/.ssh (list, generate, permissions, install on a host) and \
+                  ~/.ssh/config.",
         modules: &["ssh"],
         strip: &["ssh_"],
     },
@@ -144,7 +148,8 @@ pub const GROUPS: &[Group] = &[
     Group {
         name: "http",
         title: "HTTP client",
-        summary: "Send HTTP requests.",
+        summary: "Send HTTP requests, like curl: GET a URL or call an API (local sites too) and read the \
+                  status, headers and body.",
         modules: &["http"],
         strip: &["http_"],
     },
@@ -278,7 +283,9 @@ pub fn list_tools(scope: &Scope) -> Vec<Value> {
 }
 
 /// Appended to the server's instructions in grouped mode.
-pub const INSTRUCTIONS_NOTE: &str = "Tools are grouped by area: call a tool such as `docker` with \
+pub const INSTRUCTIONS_NOTE: &str = "Where to look: ports, processes, memory, system info → system; hosts \
+file → web_server; HTTP requests → http; Node/nvm and installed tools → apps; SSH keys → ssh; folder sizes \
+and cleanup → cleaner. Tools are grouped by area: call a tool such as `docker` with \
 `{\"action\": \"list_containers\", \"arguments\": {…}}`. Each tool's `action` enum lists what you may do; \
 `{\"action\": \"help\"}` returns every action's description and argument schema (pass \
 `\"arguments\": {\"actions\": [\"…\"]}` for just some). A tool description that names another tool by its full \
@@ -475,6 +482,8 @@ pub(crate) mod tests {
                 tiers,
                 always_allow: Vec::new(),
                 tool_mode: mode,
+                enforce: false,
+                agent: None,
                 created_at: String::new(),
                 last_used_at: None,
                 revoked_at: None,
@@ -758,3 +767,4 @@ pub(crate) mod tests {
         assert!(!instructions(ToolMode::Full).contains("\"help\""));
     }
 }
+

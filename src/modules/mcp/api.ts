@@ -39,6 +39,10 @@ export interface McpClient {
   tiers: McpTier[];
   alwaysAllow: string[];
   toolMode: ToolMode;
+  /** "Enforce DevsPro first" is on (see `enforce.rs`). */
+  enforce: boolean;
+  /** Which agent this is, from its name; null for a name of the user's own. */
+  agent: ConnectAgent | null;
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
@@ -90,6 +94,9 @@ export const updateClient = (id: string, modules: string[] | null, tiers: McpTie
   invoke<McpClient>("mcp_client_update", { id, modules, tiers });
 export const setToolMode = (id: string, mode: ToolMode) =>
   invoke<McpClient>("mcp_client_set_tool_mode", { id, mode });
+/** Writes (or removes) DevsPro's rule, and Claude Code's guard hook, in the agent's own config. */
+export const setEnforce = (id: string, enabled: boolean) =>
+  invoke<McpClient>("mcp_client_set_enforce", { id, enabled });
 export const revokeClient = (id: string) => invoke<void>("mcp_client_revoke", { id });
 export const forgetAlwaysAllow = (id: string, tool: string | null) =>
   invoke<McpClient>("mcp_client_forget_always_allow", { id, tool });
