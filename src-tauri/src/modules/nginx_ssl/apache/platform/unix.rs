@@ -131,15 +131,25 @@ pub fn package_manager() -> Option<String> {
 }
 
 /// The package is `apache2` on Debian, `httpd` on Fedora (whose TLS module is a separate
-/// package) and `apache` on Arch.
+/// package) and `apache` on Arch. Homebrew's formula is `httpd`, TLS included; that
+/// install runs as the user (see `nginx_ssl_install_apache`).
 pub fn install_packages(manager: &str) -> Vec<String> {
     match manager {
         "apt" => vec!["apache2".to_string()],
         "dnf" => vec!["httpd".to_string(), "mod_ssl".to_string()],
+        "brew" => vec!["httpd".to_string()],
         _ => vec!["apache".to_string()],
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn manual_install_hint() -> &'static str {
     "Install it manually, then recheck — e.g. sudo apt install apache2 on Debian/Ubuntu, or brew install httpd on macOS."
+}
+
+/// macOS ships Apache (`/usr/sbin/apachectl`), so this only shows when that was removed
+/// and Homebrew is missing too.
+#[cfg(target_os = "macos")]
+pub fn manual_install_hint() -> &'static str {
+    "Install Homebrew from brew.sh, then run brew install httpd in a terminal (as yourself, not with sudo) and recheck."
 }

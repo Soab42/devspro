@@ -12,16 +12,17 @@
 //! what a desktop user may mount. Nothing here runs elevated.
 //!
 //! Windows has none of that: there the list is the drive letters, from
-//! `windows::drives`, and the `gio` parsing below goes unused.
+//! `windows::drives`, and the `gio` parsing below goes unused. macOS lists
+//! the volumes under `/Volumes` through `diskutil` (`macos::devices`).
 
-// The gio parsing is Linux's alone; on Windows only its tests use it.
-#![cfg_attr(windows, allow(dead_code))]
+// The gio parsing is Linux's alone; on Windows and macOS only its tests use it.
+#![cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 
 use super::gvfs::gio;
-#[cfg(not(windows))]
+#[cfg(all(unix, not(target_os = "macos")))]
 use super::gvfs::gvfs_root;
 use serde::Serialize;
-#[cfg(not(windows))]
+#[cfg(all(unix, not(target_os = "macos")))]
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
@@ -388,7 +389,15 @@ pub fn fm_devices() -> Vec<Device> {
     super::windows::drives()
 }
 
-#[cfg(not(windows))]
+/// macOS: the volumes under `/Volumes` and the unmounted external ones, from
+/// `diskutil` (see `macos`).
+#[cfg(target_os = "macos")]
+#[tauri::command(async)]
+pub fn fm_devices() -> Vec<Device> {
+    super::macos::devices()
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 #[tauri::command(async)]
 pub fn fm_devices() -> Vec<Device> {
     match gio(&["mount", "-li"], LIST_TIMEOUT) {
@@ -435,7 +444,14 @@ fn device_action(action: &str, how: &str, location: &str, target: &str) -> Resul
     }
 }
 
-#[cfg(not(windows))]
+/// `device:disk4s2` to mount or eject by device, `path:/Volumes/X` to unmount
+/// or eject a mounted volume; `diskutil` does the work.
+#[cfg(target_os = "macos")]
+fn device_action(action: &str, how: &str, location: &str, target: &str) -> Result<String, String> {
+    super::macos::device_action(action, how, location, target)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 fn device_action(action: &str, how: &str, location: &str, target: &str) -> Result<String, String> {
     let args: Vec<String> = match (action, how) {
         ("mount", "device") => vec!["mount".into(), format!("--device={location}")],

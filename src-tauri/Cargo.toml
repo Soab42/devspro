@@ -95,6 +95,22 @@ webkit2gtk = "2.0"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# libssh2 would otherwise link the OpenSSL Homebrew happens to have on the build
+# machine, dynamically — a /opt/homebrew/opt/openssl@3/lib/libssl.3.dylib that no
+# user's Mac is guaranteed to have, and that Apple Silicon and Intel Macs keep in
+# different places. Built from source and linked in statically instead, as on
+# Windows; building needs only the perl and make every Mac with Xcode's command
+# line tools has.
+ssh2 = { version = "0.9.6", features = ["vendored-openssl"] }
+# Touch ID (or the login password) for the lock screen (src/auth/hello.rs):
+# LocalAuthentication's LAContext. The objc2 family is the one Tauri and wry
+# already build on, at the same 0.3/0.6 versions, so this adds one small crate.
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSError"] }
+objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LAError"] }
+
 [target.'cfg(windows)'.dependencies]
 # On Windows libssh2 is otherwise built on WinCNG, which can't sign with an
 # ED25519 key — the default kind ssh-keygen makes — so SFTP to such a host

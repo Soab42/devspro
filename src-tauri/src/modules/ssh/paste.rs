@@ -12,7 +12,7 @@
 //! this way the webview needs no clipboard permission of its own.
 
 use std::fs;
-use std::io::{BufWriter, Write};
+use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tauri::AppHandle;
@@ -100,6 +100,7 @@ pub fn terminal_clipboard_text(app: AppHandle) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
     use chrono::TimeZone;
 
     fn scratch() -> PathBuf {

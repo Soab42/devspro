@@ -8,7 +8,8 @@
 //!     port. The RFB protocol itself — encodings, auth, input — is entirely
 //!     noVNC's business; Rust never inspects a frame.
 //!   - **RDP** launches an installed client (FreeRDP, Remmina, rdesktop; on
-//!     Windows, Remote Desktop Connection or FreeRDP) in its own window
+//!     Windows, Remote Desktop Connection or FreeRDP; on macOS, Windows App or
+//!     FreeRDP) in its own window
 //!     (`rdp.rs`, `mstsc.rs`). An RDP session needs TLS, CredSSP and a
 //!     bitmap codec stack; wrapping the system client gives all of it, with
 //!     the client's own dialogs for certificates and credentials, for the
@@ -21,6 +22,8 @@ pub mod connections;
 #[cfg(windows)]
 mod mstsc;
 pub mod rdp;
+#[cfg(any(windows, target_os = "macos", test))]
+mod rdp_file;
 pub mod vnc;
 
 /// Live VNC bridges. Each is a loopback listener plus the tasks piping its

@@ -26,11 +26,17 @@
 //! the known folders, the Recycle Bin, `ShellExecuteW` for "Open", file
 //! owners from the security descriptor, and the drive letters as devices.
 //! GVfs and Google Drive's ID-named mounts do not exist there.
+//!
+//! On macOS (`macos`) deleting renames into the real Trash (`~/.Trash`, or a
+//! volume's `.Trashes/<uid>`), "Open" is `open`, devices are the volumes under
+//! `/Volumes` driven by `diskutil`, thumbnails come from Quick Look and
+//! account names from Directory Services. GVfs does not exist there either.
 
 pub mod devices;
 pub mod format;
 pub mod git;
 pub mod gvfs;
+pub mod macos;
 pub mod media;
 pub mod process;
 #[cfg(windows)]
@@ -40,7 +46,7 @@ use serde::Serialize;
 use std::fs;
 use crate::modules::fs_compat::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-#[cfg(not(windows))]
+#[cfg(all(unix, not(target_os = "macos")))]
 use std::process::Command;
 use std::time::UNIX_EPOCH;
 
@@ -94,7 +100,7 @@ pub(crate) fn home_dir() -> Result<PathBuf, String> {
 /// The XDG user directories, read from `~/.config/user-dirs.dirs` so a renamed
 /// or relocated Downloads folder is found where the user actually keeps it.
 /// Missing or unparseable entries fall back to the conventional names.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 fn xdg_user_dir(home: &Path, key: &str, fallback: &str) -> PathBuf {
     let config = home.join(".config/user-dirs.dirs");
     if let Ok(text) = fs::read_to_string(config) {
@@ -149,6 +155,18 @@ pub fn fm_places() -> Result<Places, String> {
     })
 }
 
+/// The folder a place lives in: the XDG user directory on Linux; on macOS
+/// the fixed folders every account has (Movies, not Videos).
+#[cfg(all(unix, not(target_os = "macos")))]
+fn user_place(home: &Path, key: &str, fallback: &str) -> PathBuf {
+    xdg_user_dir(home, key, fallback)
+}
+
+#[cfg(target_os = "macos")]
+fn user_place(home: &Path, _key: &str, fallback: &str) -> PathBuf {
+    home.join(if fallback == "Videos" { "Movies" } else { fallback })
+}
+
 #[cfg(not(windows))]
 #[tauri::command(async)]
 pub fn fm_places() -> Result<Places, String> {
@@ -167,7 +185,7 @@ pub fn fm_places() -> Result<Places, String> {
         ("VIDEOS", "Videos", "videos"),
     ];
     for (key, fallback, kind) in known {
-        let dir = xdg_user_dir(&home, key, fallback);
+        let dir = user_place(&home, key, fallback);
         // A place that resolves back to $HOME (the XDG default when a folder is
         // disabled) would just be a second Home entry.
         if dir.is_dir() && dir != home {
@@ -359,7 +377,7 @@ fn symbolic_mode(mode: u32) -> String {
 /// Resolves a uid or gid through `/etc/passwd` or `/etc/group`. Falls back to
 /// the number itself: LDAP-backed accounts do not appear there and the id is
 /// still more useful than nothing.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 fn name_for_id(table: &str, id: u32) -> String {
     let wanted = id.to_string();
     fs::read_to_string(table)
@@ -459,9 +477,18 @@ pub fn fm_stat_detail(path: String) -> Result<FileDetail, String> {
     })
 }
 
-#[cfg(not(windows))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn owner_and_group(_path: &Path, meta: &fs::Metadata) -> (String, String) {
     (name_for_id("/etc/passwd", meta.uid()), name_for_id("/etc/group", meta.gid()))
+}
+
+/// macOS keeps its accounts in Directory Services, not `/etc/passwd`.
+#[cfg(target_os = "macos")]
+fn owner_and_group(_path: &Path, meta: &fs::Metadata) -> (String, String) {
+    (
+        macos::user_name(meta.uid()).unwrap_or_else(|| meta.uid().to_string()),
+        macos::group_name(meta.gid()).unwrap_or_else(|| meta.gid().to_string()),
+    )
 }
 
 /// Windows files have an owning account but no group worth showing (the
@@ -584,7 +611,7 @@ pub fn fm_editors() -> Vec<EditorApp> {
 /// its starting directory. `$TERMINAL` (when set) and the Debian alternative
 /// `x-terminal-emulator` go first; the latter takes no directory flag that is
 /// portable, so it is launched from the directory instead.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 const KNOWN_TERMINALS: &[(&str, &[&str])] = &[
     ("gnome-terminal", &["--working-directory"]),
     ("konsole", &["--workdir"]),
@@ -605,7 +632,7 @@ const KNOWN_TERMINALS: &[(&str, &[&str])] = &[
 /// The argv that opens a system terminal in `dir`: the first installed
 /// candidate, with its directory flag when it has one. Pure, for the test;
 /// `fm_open_terminal` runs it from `dir` so flagless terminals still land there.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 fn terminal_argv(dir: &str, path_var: &str, terminal_env: Option<&str>) -> Option<Vec<String>> {
     let preferred = terminal_env.map(str::trim).filter(|t| !t.is_empty());
     let mut candidates: Vec<(&str, &[&str])> = Vec::new();
@@ -642,10 +669,14 @@ pub fn fm_open_terminal(dir: String) -> Result<(), String> {
     if !Path::new(&dir).is_dir() {
         return Err(format!("{dir} is not a directory"));
     }
+    #[cfg(not(target_os = "macos"))]
     let path_var = std::env::var("PATH").unwrap_or_default();
     #[cfg(windows)]
     let argv = windows_terminal_argv(&dir, &path_var);
-    #[cfg(not(windows))]
+    // macOS: the terminal apps in /Applications, through `open`.
+    #[cfg(target_os = "macos")]
+    let argv = macos::mac_terminal_argv(&dir, std::env::var("TERMINAL").ok().as_deref(), &macos::app_installed);
+    #[cfg(all(unix, not(target_os = "macos")))]
     let argv = terminal_argv(&dir, &path_var, std::env::var("TERMINAL").ok().as_deref())
         .ok_or_else(|| "no terminal emulator found on PATH — set $TERMINAL to the one you use".to_string())?;
     process::command(&argv[0])
@@ -683,6 +714,10 @@ fn thumb_cache_dir() -> Result<PathBuf, String> {
     if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute()) {
         return Ok(local.join("devspro").join("thumbs"));
     }
+    // macOS keeps per-user caches in ~/Library/Caches.
+    #[cfg(target_os = "macos")]
+    return Ok(home_dir()?.join("Library/Caches/devspro/thumbs"));
+    #[cfg(not(target_os = "macos"))]
     Ok(home_dir()?.join(".cache/devspro/thumbs"))
 }
 
@@ -730,12 +765,30 @@ fn render_with(candidates: &[&[&str]], input: &Path, out: &Path, size: u32, path
     false
 }
 
-#[cfg(not(windows))]
+#[cfg(all(unix, not(target_os = "macos")))]
 const IMAGE_THUMBNAILERS: &[&[&str]] = &[
     &["gdk-pixbuf-thumbnailer", "-s", "{size}", "{in}", "{out}"],
     &["convert", "{in}[0]", "-thumbnail", "{size}x{size}", "{out}"],
     &["magick", "{in}[0]", "-thumbnail", "{size}x{size}", "{out}"],
 ];
+
+/// After Quick Look: `sips`, which every Mac has, then ImageMagick.
+#[cfg(target_os = "macos")]
+const IMAGE_THUMBNAILERS: &[&[&str]] = &[
+    &["sips", "-s", "format", "png", "-Z", "{size}", "{in}", "--out", "{out}"],
+    &["magick", "{in}[0]", "-thumbnail", "{size}x{size}", "{out}"],
+];
+
+/// Quick Look first on macOS: it draws whatever Finder can preview.
+#[cfg(target_os = "macos")]
+fn render_native(input: &Path, out: &Path, size: u32) -> bool {
+    macos::quicklook_thumbnail(input, out, size)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn render_native(_input: &Path, _out: &Path, _size: u32) -> bool {
+    false
+}
 
 /// ImageMagick's only. `convert` is left out on purpose: on Windows that
 /// name is System32's FAT-to-NTFS disk converter, not ImageMagick.
@@ -773,6 +826,7 @@ pub fn fm_thumbnail(path: String, size: u32) -> Result<Option<Thumbnail>, String
     let out = thumb_cache_path(file, size, &meta)?;
     let path_var = std::env::var("PATH").unwrap_or_default();
     let rendered = out.is_file()
+        || render_native(file, &out, size)
         || render_with(if is_video { VIDEO_THUMBNAILERS } else { IMAGE_THUMBNAILERS }, file, &out, size, &path_var);
     if rendered {
         let bytes = fs::read(&out).map_err(|e| format!("could not read thumbnail: {e}"))?;
@@ -989,7 +1043,7 @@ fn copy_tree(source: &Path, target: &Path) -> Result<(), String> {
 /// freedesktop trash spec, the minimum a desktop file manager needs to list
 /// and restore the item: the file under `files/`, and a `.trashinfo` beside it
 /// with the original path and deletion time.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 pub(crate) fn trash_manually(path: &Path, home: &Path) -> Result<(), String> {
     let trash = home.join(".local/share/Trash");
     let files = trash.join("files");
@@ -1033,7 +1087,7 @@ pub fn move_to_trash(path: &Path) -> Result<(), String> {
 
 /// Moves one path to the trash: `gio trash`, else the freedesktop layout by
 /// hand. Shared with the Cleaner, which must never delete for real by default.
-#[cfg(not(windows))]
+#[cfg(all(unix, not(target_os = "macos")))]
 pub fn move_to_trash(path: &Path) -> Result<(), String> {
     let gio = Command::new("gio").arg("trash").arg(path).output();
     match gio {
@@ -1051,6 +1105,15 @@ pub fn move_to_trash(path: &Path) -> Result<(), String> {
     }
 }
 
+/// Moves one path to the Trash Finder shows: renamed into `~/.Trash` (or the
+/// volume's own), Finder asked only when that fails. Shared with the Cleaner,
+/// which must never delete for real by default. Finder's "Put Back" is not
+/// offered for these: it needs Finder's private bookkeeping.
+#[cfg(target_os = "macos")]
+pub fn move_to_trash(path: &Path) -> Result<(), String> {
+    macos::move_to_trash(path)
+}
+
 #[tauri::command(async)]
 pub fn fm_trash(path: String) -> Result<String, String> {
     let target = Path::new(&path);
@@ -1061,7 +1124,13 @@ pub fn fm_trash(path: String) -> Result<String, String> {
         return Err("cannot trash the root".into());
     }
     move_to_trash(target)?;
-    let bin = if cfg!(windows) { "Recycle Bin" } else { "trash" };
+    let bin = if cfg!(windows) {
+        "Recycle Bin"
+    } else if cfg!(target_os = "macos") {
+        "Trash"
+    } else {
+        "trash"
+    };
     Ok(format!("Moved {} to the {bin}", target.display()))
 }
 
@@ -1118,7 +1187,13 @@ fn open_with_default_app(target: &str, _path: &str) -> Result<(), String> {
     windows::shell_open(target)
 }
 
-#[cfg(not(windows))]
+/// What a double-click in Finder does.
+#[cfg(target_os = "macos")]
+fn open_with_default_app(target: &str, path: &str) -> Result<(), String> {
+    macos::open(target, path)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 fn open_with_default_app(target: &str, path: &str) -> Result<(), String> {
     Command::new("xdg-open")
         .arg(target)

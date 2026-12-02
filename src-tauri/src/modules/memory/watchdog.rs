@@ -11,7 +11,7 @@
 //!
 //! Each action is appended to `<app_data_dir>/memory-watchdog.log` as a JSON
 //! line, emitted as `memory://watchdog`, and announced with `notify-send` (a
-//! toast on Windows) when it worked.
+//! toast on Windows, a Notification Center banner on macOS) when it worked.
 
 use super::catalog::{self, AppKind};
 use super::control;
@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
@@ -53,8 +53,8 @@ pub struct WatchdogConfig {
 /// Whether the watchdog is on before the user has chosen: on for Linux, where
 /// running out of RAM really freezes the desktop until the kernel's OOM killer
 /// steps in, and off for Windows, where the pagefile absorbs it and closing an
-/// app unasked would surprise people. macOS keeps the old default (on); the
-/// watchdog thread doesn't run there anyway. `os` is a
+/// app unasked would surprise people. macOS keeps the old default (on): the
+/// threshold there is read against Activity Monitor's "Memory Used". `os` is a
 /// `std::env::consts::OS` value.
 pub fn default_enabled_for(os: &str) -> bool {
     os != "windows"
@@ -154,10 +154,10 @@ fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-/// Starts the watchdog thread. Linux and Windows only; elsewhere there is
+/// Starts the watchdog thread. Linux, macOS and Windows only; elsewhere there is
 /// nothing to read.
 pub fn start(app: AppHandle) {
-    if cfg!(not(any(target_os = "linux", windows))) {
+    if cfg!(not(any(target_os = "linux", target_os = "macos", windows))) {
         return;
     }
     let spawned = std::thread::Builder::new().name("memory-watchdog".to_string()).spawn(move || {
@@ -243,8 +243,16 @@ fn notify(event: &WatchdogEvent) {
     );
 }
 
+#[cfg(target_os = "macos")]
+fn notify(event: &WatchdogEvent) {
+    super::macos::notify(
+        &format!("DevsPro closed {}", event.app),
+        &format!("{} MB, RAM was {}%", event.ram_mb, event.ram_pct),
+    );
+}
+
 /// Best effort; a desktop without `notify-send` just doesn't get the toast.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn notify(event: &WatchdogEvent) {
     let child = Command::new("notify-send")
         .arg(format!("DevsPro closed {}", event.app))

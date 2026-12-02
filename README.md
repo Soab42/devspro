@@ -74,9 +74,13 @@ so rather than pretending otherwise:
 | Apache reload | `systemctl reload apache2`/`httpd`, else `apachectl -k graceful` | a running Apache (Laragon, XAMPP) is restarted unelevated, since `httpd -k restart` only reaches a service |
 | Processes (listening ports) | `ss` + `/proc` | `GetExtendedTcpTable`; the full command line isn't shown, as Windows keeps it out of reach |
 
-macOS is partly implemented — elevation, nginx discovery and the system metrics
-have backends — but it has not been run on real hardware, and the Processes and
-PHP paths have no macOS implementation yet. Treat it as unfinished.
+macOS has a backend for every module. Homebrew stands in for apt: brew runs as
+you, never as root. launchd stands in for systemd, the System keychain holds the
+local CA, and Touch ID unlocks the lock screen. The app is one universal build
+for Apple Silicon and Intel, signed ad hoc, without Apple's Developer ID or
+notarization; see [PACKAGING.md](docs/PACKAGING.md#macos). Every module compiles
+for macOS, but none has yet been run on a real Mac. Treat it as a beta until it
+has been.
 
 ## Develop
 

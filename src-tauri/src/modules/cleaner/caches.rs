@@ -219,12 +219,25 @@ fn unlink(path: &Path) -> std::io::Result<()> {
     fs::remove_file(path)
 }
 
+/// Why a folder could not be listed. On macOS a permission error on a folder
+/// the user owns (the Trash, another app's container) is privacy protection,
+/// lifted only by granting Full Disk Access.
+fn unreadable(root: &Path, e: &std::io::Error) -> String {
+    if cfg!(target_os = "macos") && e.kind() == std::io::ErrorKind::PermissionDenied {
+        return format!(
+            "{}: {e}. macOS lets an app read this folder only with Full Disk Access: allow DevsPro in System Settings › Privacy & Security › Full Disk Access, then try again",
+            root.display()
+        );
+    }
+    format!("{}: {e}", root.display())
+}
+
 /// `empty_dir`'s work: how many children went, and why each other one did not.
 fn empty_dir_each(root: &Path, exclusions: &[PathBuf]) -> Result<(usize, Vec<String>), String> {
     if !fs::symlink_metadata(root).map(|m| m.is_dir()).unwrap_or(false) {
         return Err(format!("{} is not a plain directory", root.display()));
     }
-    let read = fs::read_dir(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let read = fs::read_dir(root).map_err(|e| unreadable(root, &e))?;
     let (mut removed, mut errors) = (0, Vec::new());
     for child in read.flatten() {
         let path = child.path();
@@ -409,6 +422,12 @@ mod tests {
         Host { home: home.to_path_buf(), ..Host::default() }
     }
 
+    /// pip's cache folder: XDG on Linux, ~/Library/Caches on macOS.
+    #[cfg(unix)]
+    fn pip_dir(home: &Path) -> PathBuf {
+        home.join(if cfg!(target_os = "macos") { "Library/Caches/pip" } else { ".cache/pip" })
+    }
+
     fn fill(dir: &Path, name: &str) {
         fs::create_dir_all(dir).unwrap();
         fs::write(dir.join(name), vec![7u8; 8192]).unwrap();
@@ -427,7 +446,7 @@ mod tests {
     #[test]
     fn scan_reports_size_risk_reason_method_and_no_suggestion_when_small() {
         let home = scratch("scan");
-        fill(&home.join(".cache/pip"), "wheel");
+        fill(&pip_dir(&home), "wheel");
         fill(&home.join(".gradle/caches"), "jar");
         fs::create_dir_all(home.join(".cache/thumbnails")).unwrap();
         let found = scan_entries(&host(&home), &[], &Scan::detached());
@@ -436,7 +455,7 @@ mod tests {
         assert!(pip.bytes >= 8192);
         assert_eq!((pip.tab.as_str(), pip.group.as_str(), pip.risk), ("caches", "Package managers", Risk::Safe));
         assert!(!pip.reason.is_empty() && pip.method == "delete" && !pip.suggested);
-        assert_eq!(pip.paths, vec![home.join(".cache/pip").to_string_lossy().into_owned()]);
+        assert_eq!(pip.paths, vec![pip_dir(&home).to_string_lossy().into_owned()]);
         assert_eq!(found.iter().find(|f| f.id == "gradle").unwrap().risk, Risk::Review);
         fs::remove_dir_all(&home).unwrap();
     }
@@ -445,7 +464,7 @@ mod tests {
     #[test]
     fn scan_sets_blocked_by_for_a_running_owner() {
         let home = scratch("blocked-scan");
-        fill(&home.join(".cache/mozilla/firefox"), "cache2");
+        fill(&home.join(if cfg!(target_os = "macos") { "Library/Caches/Firefox" } else { ".cache/mozilla/firefox" }), "cache2");
         let procs = [Proc { comm: "firefox".into(), args: vec![] }];
         let found = scan_entries(&host(&home), &procs, &Scan::detached());
         assert_eq!(found[0].blocked_by.as_deref(), Some("Firefox is running"));
@@ -478,13 +497,13 @@ mod tests {
     #[test]
     fn empty_keeps_the_root_and_removes_its_contents() {
         let home = scratch("empty");
-        fill(&home.join(".cache/pip"), "a");
-        fill(&home.join(".cache/pip/http/0"), "b");
+        fill(&pip_dir(&home), "a");
+        fill(&pip_dir(&home).join("http/0"), "b");
         let out = clean(&host(&home), &[], &[], &["pip", "pip"]);
         assert_eq!(out.len(), 1, "a repeated id is cleaned once");
         assert!(out[0].ok, "{}", out[0].message);
-        assert!(home.join(".cache/pip").is_dir());
-        assert_eq!(fs::read_dir(home.join(".cache/pip")).unwrap().count(), 0);
+        assert!(pip_dir(&home).is_dir());
+        assert_eq!(fs::read_dir(pip_dir(&home)).unwrap().count(), 0);
         fs::remove_dir_all(&home).unwrap();
     }
 
@@ -492,12 +511,12 @@ mod tests {
     #[test]
     fn empty_honours_exclusions_and_reports_the_failure() {
         let home = scratch("excl");
-        fill(&home.join(".cache/pip"), "a");
-        fill(&home.join(".cache/pip/keep"), "b");
-        let out = clean(&host(&home), &[], &[home.join(".cache/pip/keep")], &["pip"]);
+        fill(&pip_dir(&home), "a");
+        fill(&pip_dir(&home).join("keep"), "b");
+        let out = clean(&host(&home), &[], &[pip_dir(&home).join("keep")], &["pip"]);
         assert!(!out[0].ok);
-        assert!(home.join(".cache/pip/keep/b").exists());
-        assert!(!home.join(".cache/pip/a").exists());
+        assert!(pip_dir(&home).join("keep/b").exists());
+        assert!(!pip_dir(&home).join("a").exists());
         fs::remove_dir_all(&home).unwrap();
     }
 
@@ -507,11 +526,11 @@ mod tests {
         let home = scratch("link");
         let target = scratch("link-target");
         fs::write(target.join("precious"), "x").unwrap();
-        fill(&home.join(".cache/pip"), "a");
-        std::os::unix::fs::symlink(&target, home.join(".cache/pip/ln")).unwrap();
+        fill(&pip_dir(&home), "a");
+        std::os::unix::fs::symlink(&target, pip_dir(&home).join("ln")).unwrap();
         assert!(clean(&host(&home), &[], &[], &["pip"])[0].ok);
         assert!(target.join("precious").exists());
-        assert!(fs::symlink_metadata(home.join(".cache/pip/ln")).is_err());
+        assert!(fs::symlink_metadata(pip_dir(&home).join("ln")).is_err());
         fs::remove_dir_all(&home).unwrap();
         fs::remove_dir_all(&target).unwrap();
     }
@@ -548,12 +567,20 @@ mod tests {
     #[test]
     fn a_blocked_entry_is_refused_at_clean_time() {
         let home = scratch("blocked-clean");
-        fill(&home.join(".config/Code/Cache"), "x");
-        let procs = [Proc { comm: "code".into(), args: vec![] }];
+        let cache = home.join(if cfg!(target_os = "macos") { "Library/Application Support/Code/Cache" } else { ".config/Code/Cache" });
+        fill(&cache, "x");
+        // macOS knows VS Code by its app bundle; its executable is `Electron`.
+        let procs = if cfg!(target_os = "macos") {
+            [Proc { comm: "Electron".into(), args: vec!["/Applications/Visual".into(), "Studio".into(), "Code.app/Contents/MacOS/Electron".into()] }]
+        } else {
+            [Proc { comm: "code".into(), args: vec![] }]
+        };
         let out = clean(&host(&home), &procs, &[], &["vscode"]);
         assert!(!out[0].ok && out[0].message.contains("VS Code is running"));
-        assert!(home.join(".config/Code/Cache/x").exists());
-        assert!(Blocker::Comm("VS Code", &["code"]).hit(&procs).is_some());
+        assert!(cache.join("x").exists());
+        if cfg!(not(target_os = "macos")) {
+            assert!(Blocker::Comm("VS Code", &["code"]).hit(&procs).is_some());
+        }
         fs::remove_dir_all(&home).unwrap();
     }
 

@@ -17,8 +17,10 @@ use std::collections::HashSet;
 pub const APPS_KEY: &str = "memory.apps";
 
 /// What a service's `service` field holds, as validation messages call it.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 const UNIT_NOUN: &str = "systemd unit name";
+#[cfg(target_os = "macos")]
+const UNIT_NOUN: &str = "launchd label";
 #[cfg(windows)]
 const UNIT_NOUN: &str = "service name";
 
@@ -57,7 +59,7 @@ pub struct AppDef {
 }
 
 /// A `Process` entry with nothing to start it by: it can still be stopped.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn stop_only(id: &str, name: &str, category: &str, matcher: &str) -> AppDef {
     AppDef {
         start: None,
@@ -80,7 +82,7 @@ fn process(id: &str, name: &str, category: &str, matcher: &str, start: &str) -> 
 
 /// killer's flatpak entries all match on the app id, except Teams, whose
 /// processes are named after the upstream project instead.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn flatpak(id: &str, name: &str, category: &str, matcher: &str, flatpak_id: &str) -> AppDef {
     AppDef {
         id: id.to_string(),
@@ -94,6 +96,8 @@ fn flatpak(id: &str, name: &str, category: &str, matcher: &str, flatpak_id: &str
     }
 }
 
+// The macOS seed has no services.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn service(id: &str, name: &str, matcher: &str, unit: &str) -> AppDef {
     AppDef {
         id: id.to_string(),
@@ -139,9 +143,41 @@ pub fn seed() -> Vec<AppDef> {
     ]
 }
 
+/// The macOS counterpart: the same kinds of app, matched on their bundle paths
+/// (`/Applications/<Name>.app/` — every helper process lives inside the bundle, so
+/// one matcher covers them all) and started with `open -a`, which hands the launch
+/// to launchd. No services: Homebrew's run as the user's own launch agents, which
+/// the elevated helper's system domain doesn't hold; a launchd daemon's label can be
+/// added as a service in the editor.
+#[cfg(target_os = "macos")]
+pub fn seed() -> Vec<AppDef> {
+    vec![
+        process("chrome", "Chrome", "Browsers", "/Google Chrome.app/", "open -a 'Google Chrome'"),
+        process("firefox", "Firefox", "Browsers", "/Firefox.app/", "open -a Firefox"),
+        process("edge", "Edge", "Browsers", "/Microsoft Edge.app/", "open -a 'Microsoft Edge'"),
+        process("teams", "Teams", "Communication", "/Microsoft Teams.app/", "open -a 'Microsoft Teams'"),
+        process("discord", "Discord", "Communication", "/Discord.app/", "open -a Discord"),
+        process("slack", "Slack", "Communication", "/Slack.app/", "open -a Slack"),
+        process("zoom", "Zoom", "Communication", "/zoom.us.app/", "open -a zoom.us"),
+        process("telegram", "Telegram", "Communication", "/Telegram.app/", "open -a Telegram"),
+        process("thunderbird", "Thunderbird", "Communication", "/Thunderbird.app/", "open -a Thunderbird"),
+        process("vscode", "VS Code", "Dev", "/Visual Studio Code.app/", "open -a 'Visual Studio Code'"),
+        process("zed", "Zed", "Dev", "/Zed.app/", "open -a Zed"),
+        process("postman", "Postman", "Dev", "/Postman.app/", "open -a Postman"),
+        process("docker-desktop", "Docker Desktop", "Dev", "/Docker.app/", "open -a Docker"),
+        process("obs-studio", "OBS Studio", "Creative", "/OBS.app/", "open -a OBS"),
+        stop_only("gimp", "GIMP", "Creative", "/GIMP"),
+        process("vlc", "VLC", "Creative", "/VLC.app/", "open -a VLC"),
+        process("libreoffice", "LibreOffice", "Creative", "/LibreOffice.app/", "open -a LibreOffice"),
+        stop_only("php-dev-server", "PHP Dev Server", "Servers", "php -S"),
+        process("dropbox", "Dropbox", "Background", "/Dropbox.app/", "open -a Dropbox"),
+        process("claude-desktop", "Claude Desktop", "Background", "/Claude.app/", "open -a Claude"),
+    ]
+}
+
 /// killer's `APPS`, in its order. `start_glob` (Dropbox) needs no special case:
 /// the start command runs under `sh -c`, which expands the glob itself.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn seed() -> Vec<AppDef> {
     vec![
         process("chrome", "Chrome", "Browsers", "/opt/google/chrome/chrome", "/opt/google/chrome/chrome"),
@@ -259,6 +295,9 @@ pub fn validate(apps: Vec<AppDef>) -> Result<Vec<AppDef>, String> {
             AppKind::Flatpak if cfg!(windows) => {
                 return Err(format!("{name}: Flatpak apps don't exist on Windows; make it a process or a service"))
             }
+            AppKind::Flatpak if cfg!(target_os = "macos") => {
+                return Err(format!("{name}: Flatpak apps don't exist on macOS; make it a process or a service"))
+            }
             AppKind::Flatpak => match &flatpak_id {
                 None => return Err(format!("{name}: a Flatpak app needs its application id")),
                 Some(fid) if !valid_flatpak_id(fid) => {
@@ -370,7 +409,16 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    fn the_macos_seed_passes_validation_and_has_no_flatpaks_or_services() {
+        let seed = seed();
+        assert_eq!(validate(seed.clone()).expect("seed must validate"), seed);
+        assert!(seed.iter().all(|a| a.kind == AppKind::Process));
+        assert!(validate(vec![def("a", AppKind::Flatpak)]).unwrap_err().contains("don't exist on macOS"));
+    }
+
+    #[test]
+    #[cfg(not(any(windows, target_os = "macos")))]
     fn the_seed_is_killers_list_and_passes_validation() {
         let seed = seed();
         assert_eq!(seed.len(), 24);
@@ -418,7 +466,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     fn a_flatpak_needs_a_valid_application_id() {
         let mut app = def("a", AppKind::Flatpak);
         app.flatpak_id = Some("  ".to_string());

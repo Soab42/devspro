@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Merged by the Tauri bundler into DevsPro.app/Contents/Info.plist (macOS only,
+  via bundle.macOS.infoPlist in tauri.macos.conf.json). These are the sentences
+  macOS shows in its privacy prompts; without one, the matching prompt cannot be
+  shown at all and access is simply denied.
+-->
+<plist version="1.0">
+<dict>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.developer-tools</string>
+  <key>NSHumanReadableCopyright</key>
+  <string>Copyright (c) 2026 CodeVionix</string>
+
+  <!-- SSH, SFTP, databases, Redis, VNC and HTTP requests to machines on the LAN (macOS 15+). -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>DevsPro connects to servers, databases and remote desktops on your local network when you ask it to.</string>
+
+  <!-- The File Manager, the Cleaner's scans and the terminal reach these folders. -->
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>DevsPro shows and manages files in your Desktop folder when you browse or scan it.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>DevsPro shows and manages files and projects in your Documents folder when you browse or scan it.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>DevsPro saves browser downloads to, and shows files in, your Downloads folder.</string>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>DevsPro shows and manages files on removable drives when you open them.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>DevsPro shows and manages files on network drives when you open them.</string>
+
+  <!-- Fallbacks that drive Finder (moving to the Trash across disks) and notifications. -->
+  <key>NSAppleEventsUsageDescription</key>
+  <string>DevsPro asks Finder to move files to the Trash when they are on another disk.</string>
+</dict>
+</plist>

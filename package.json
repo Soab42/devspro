@@ -16,6 +16,8 @@
     "app": "tauri dev",
     "//package": "Builds the privileged helper in release FIRST — skip that and the bundle silently ships a placeholder that breaks every elevated action. See docs/PACKAGING.md.",
     "package": "cargo build --release -p ldm-helper --manifest-path src-tauri/Cargo.toml && tauri build",
+    "//package:mac": "macOS: one universal (Apple Silicon + Intel) app, signed ad hoc, plus its .dmg and the updater's .app.tar.gz. Run on a Mac. See docs/PACKAGING.md, macOS.",
+    "package:mac": "sh scripts/package-mac.sh",
     "tauri": "tauri",
     "//release": "In-app update releases: bump every version field, sign this machine's bundles into site/latest.json, upload to the GitHub release. See docs/PACKAGING.md, Releasing an update.",
     "release:version": "node scripts/release.mjs version",

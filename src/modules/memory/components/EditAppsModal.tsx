@@ -21,7 +21,7 @@ import {
 } from "../../../ui";
 import { Lock, MemoryStick, Pencil, Plus, Trash2 } from "../../../ui/icons";
 import { AppDef, AppKind, CATEGORIES, getApps, setApps, Support } from "../api";
-import { AppErrors, cleanApp, FULL_SUPPORT, isWindows, KIND_LABEL, uniqueId, validateApp } from "../memory";
+import { AppErrors, cleanApp, FULL_SUPPORT, isMacOS, isWindows, KIND_LABEL, uniqueId, validateApp } from "../memory";
 
 const KIND_OPTIONS = (Object.keys(KIND_LABEL) as AppKind[]).map((kind) => ({
   value: kind,
@@ -259,6 +259,7 @@ function AppForm({
     ? CATEGORIES
     : [...CATEGORIES, app.category];
   const windows = isWindows(support);
+  const mac = isMacOS(support);
   // An entry that is already a Flatpak keeps the option, so its kind still shows.
   const kinds = KIND_OPTIONS.filter((k) => k.value !== "flatpak" || support.flatpak || app.kind === "flatpak");
 
@@ -306,7 +307,9 @@ function AppForm({
           <TextInput
             id={ids.matcher}
             mono
-            placeholder={windows ? "\\Google\\Chrome\\Application\\chrome.exe" : "/opt/google/chrome/chrome"}
+            placeholder={
+              windows ? "\\Google\\Chrome\\Application\\chrome.exe" : mac ? "/Google Chrome.app/" : "/opt/google/chrome/chrome"
+            }
             value={app.matcher}
             invalid={Boolean(errors.matcher)}
             onChange={(e) => set("matcher", e.target.value)}
@@ -322,7 +325,7 @@ function AppForm({
             <TextInput
               id={ids.extra}
               mono
-              placeholder="google-chrome"
+              placeholder={mac ? "open -a 'Google Chrome'" : "google-chrome"}
               value={app.start ?? ""}
               onChange={(e) => set("start", e.target.value)}
             />
@@ -348,7 +351,7 @@ function AppForm({
         )}
         {app.kind === "service" && (
           <Field
-            label={windows ? "Service name" : "systemd unit"}
+            label={windows ? "Service name" : mac ? "launchd label (system domain)" : "systemd unit"}
             htmlFor={ids.extra}
             hint="Starting and stopping it asks for your admin password."
             error={errors.service}
@@ -357,7 +360,7 @@ function AppForm({
             <TextInput
               id={ids.extra}
               mono
-              placeholder={windows ? "MySQL80" : "nginx"}
+              placeholder={windows ? "MySQL80" : mac ? "homebrew.mxcl.nginx" : "nginx"}
               value={app.service ?? ""}
               invalid={Boolean(errors.service)}
               onChange={(e) => set("service", e.target.value)}

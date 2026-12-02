@@ -186,6 +186,11 @@ fn nss_db_paths_for_current_user() -> Vec<String> {
     let Ok(home) = std::env::var("HOME") else {
         return Vec::new();
     };
+    // macOS: Safari and Chrome read the System keychain, which the helper writes; only
+    // Firefox keeps its own NSS store, one `cert9.db` per profile.
+    if cfg!(target_os = "macos") {
+        return firefox_profiles(&std::path::Path::new(&home).join("Library/Application Support/Firefox/Profiles"));
+    }
     let mut paths = vec![format!("sql:{home}/.pki/nssdb")];
 
     let firefox_dir = std::path::Path::new(&home).join(".mozilla/firefox");
@@ -215,6 +220,22 @@ fn nss_db_paths_for_current_user() -> Vec<String> {
     paths
 }
 
+/// `sql:<dir>` for each Firefox profile in `profiles_dir` that has an NSS database.
+fn firefox_profiles(profiles_dir: &std::path::Path) -> Vec<String> {
+    let mut paths: Vec<String> = std::fs::read_dir(profiles_dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|dir| dir.join("cert9.db").is_file())
+                .map(|dir| format!("sql:{}", dir.to_string_lossy()))
+                .collect()
+        })
+        .unwrap_or_default();
+    paths.sort();
+    paths
+}
+
 /// NSS's `certutil`, which writes the trust store Firefox and Chrome-on-Linux read. Only
 /// ever consulted when there are NSS databases to import into, which is never the case on
 /// Windows — where the `certutil` on PATH is Microsoft's unrelated tool of the same name.
@@ -241,12 +262,21 @@ pub fn nginx_ssl_ca_install(app: tauri::AppHandle) -> Result<String, String> {
     let nss_db_paths = nss_db_paths_for_current_user();
 
     let mut operations = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
     // Firefox and Chrome-on-Linux read the NSS database, not the OS trust store —
     // `certutil` (from libnss3-tools/nss-tools/nss) is what writes to it, and it's
     // often not installed by default, silently skipping that half of "install the
     // CA" otherwise.
     if !nss_db_paths.is_empty() && !certutil_available() {
-        if let Some(manager) = crate::modules::nginx_ssl::nginx::package_manager() {
+        let manager = crate::modules::nginx_ssl::nginx::package_manager();
+        if manager.as_deref() == Some("brew") {
+            // macOS: Homebrew's `nss` provides certutil, installed as the user before the
+            // prompt — the helper refuses brew. A failure only costs Firefox's half,
+            // which the helper reports as skipped.
+            if let Err(e) = super::brew::install(&["nss".to_string()], &[]) {
+                notes.push(format!("could not install certutil for Firefox ({e})"));
+            }
+        } else if let Some(manager) = manager {
             let package = nss_tools_package(&manager).to_string();
             operations.push(crate::elevate::Operation::InstallPackage {
                 manager,
@@ -263,10 +293,20 @@ pub fn nginx_ssl_ca_install(app: tauri::AppHandle) -> Result<String, String> {
     };
 
     let results = crate::elevate::run(&app, manifest)?;
+    // `notes` is only ever filled on macOS, so elsewhere these are the helper's messages
+    // exactly as before.
+    let messages = || {
+        results
+            .iter()
+            .map(|r| r.message.as_str())
+            .chain(notes.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
     if results.iter().any(|r| !r.success) {
-        return Err(results.iter().map(|r| r.message.as_str()).collect::<Vec<_>>().join("; "));
+        return Err(messages());
     }
-    Ok(results.iter().map(|r| r.message.as_str()).collect::<Vec<_>>().join("; "))
+    Ok(messages())
 }
 
 #[cfg(test)]

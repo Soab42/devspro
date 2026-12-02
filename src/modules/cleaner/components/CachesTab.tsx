@@ -9,9 +9,10 @@ import ReviewCleanModal from "./ReviewCleanModal";
 import ScanStamp from "./ScanStamp";
 import { useTabSlot } from "../tabState";
 import { useCachesScan } from "./caches/useCachesScan";
+import { isWindows } from "../../../app/platform";
 
 /** What the backend offers as the trash entry on this OS. */
-const TRASH = typeof navigator !== "undefined" && /Win/.test(navigator.platform) ? "the Recycle Bin" : "Trash";
+const TRASH = isWindows ? "the Recycle Bin" : "Trash";
 
 /** User-level caches and package stores, plus the system section the backend adds. */
 export default function CachesTab() {

@@ -7,7 +7,9 @@
 //   node scripts/release.mjs publish         create (or add to) the GitHub release v<version>
 //
 // `feed` runs on each platform's build machine: Linux adds the .deb and .rpm, Windows the
-// setup .exe. Entries for the same version are merged, so the order doesn't matter.
+// setup .exe, macOS the universal .app.tar.gz (under both darwin keys); `publish` also
+// uploads the macOS .dmg, which people download but the updater never reads.
+// Entries for the same version are merged, so the order doesn't matter.
 // Nothing here deploys: site/latest.json reaches installed copies once site/ is deployed to
 // https://devspro.codevionix.com — only after every package it names is uploaded.
 
@@ -21,6 +23,8 @@ import { fileURLToPath } from "node:url";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const REPO = "code-vionix/devspro-release";
 const BUNDLE = join(ROOT, "src-tauri/target/release/bundle");
+// scripts/package-mac.sh builds for the universal-apple-darwin target, which has its own folder.
+const MAC_BUNDLE = join(ROOT, "src-tauri/target/universal-apple-darwin/release/bundle");
 const PUBLIC_KEY_FILE = join(ROOT, "src-tauri/updater.pub");
 const FEED_FILE = join(ROOT, "site/latest.json");
 const CHANGELOG_JSON = join(ROOT, "site/changelog.json");
@@ -210,8 +214,16 @@ function bundles(version) {
     "linux-x86_64-deb": join(BUNDLE, "deb", `DevsPro_${version}_amd64.deb`),
     "linux-x86_64-rpm": join(BUNDLE, "rpm", `DevsPro-${version}-1.x86_64.rpm`),
     "windows-x86_64-nsis": join(BUNDLE, "nsis", `DevsPro_${version}_x64-setup.exe`),
+    // One universal archive serves both kinds of Mac; each looks up its own key.
+    "darwin-aarch64-app": join(MAC_BUNDLE, "macos", `DevsPro_${version}_universal.app.tar.gz`),
+    "darwin-x86_64-app": join(MAC_BUNDLE, "macos", `DevsPro_${version}_universal.app.tar.gz`),
   };
   return Object.fromEntries(Object.entries(candidates).filter(([, file]) => existsSync(file)));
+}
+
+/** Downloads that go on the release but not in the feed: the macOS disk image. */
+function extraAssets(version) {
+  return [join(MAC_BUNDLE, "dmg", `DevsPro_${version}_universal.dmg`)].filter((file) => existsSync(file));
 }
 
 const assetUrl = (version, file) => `https://github.com/${REPO}/releases/download/v${version}/${basename(file)}`;
@@ -227,8 +239,10 @@ function writeFeed() {
   const previous = existsSync(FEED_FILE) ? readJson(FEED_FILE) : null;
   const sameVersion = previous?.version === version;
   const platforms = sameVersion ? { ...previous.platforms } : {};
+  const signatures = new Map();
   for (const [key, file] of Object.entries(found)) {
-    platforms[key] = { signature: sign(file), url: assetUrl(version, file) };
+    if (!signatures.has(file)) signatures.set(file, sign(file));
+    platforms[key] = { signature: signatures.get(file), url: assetUrl(version, file) };
     console.log(`Signed and verified ${basename(file)} → ${key}`);
   }
   writeJson(FEED_FILE, {
@@ -246,11 +260,12 @@ function writeFeed() {
 
 function publish() {
   const version = currentVersion();
-  const files = Object.values(bundles(version));
+  const files = [...new Set(Object.values(bundles(version)))];
   if (files.length === 0) fail(`no bundles for ${version} — run npm run package first`);
   const missing = files.filter((f) => !existsSync(`${f}.sig`));
   if (missing.length) fail(`not signed yet: ${missing.map((f) => basename(f)).join(", ")} — run npm run release:feed first`);
-  const assets = files.flatMap((f) => [f, `${f}.sig`]);
+  const extras = extraAssets(version);
+  const assets = [...files.flatMap((f) => [f, `${f}.sig`]), ...extras];
   const tag = `v${version}`;
   const exists = spawnSync("gh", ["release", "view", tag, "-R", REPO], { stdio: "ignore" }).status === 0;
   if (exists) {
@@ -260,7 +275,7 @@ function publish() {
     writeFileSync(notes, parseChangelog(read(CHANGELOG_MD)).find((r) => r.version === version)?.body ?? "");
     run("gh", ["release", "create", tag, ...assets, "--title", `DevsPro ${version}`, "--notes-file", notes, "-R", REPO]);
   }
-  console.log(`Release ${tag} has ${files.map((f) => basename(f)).join(", ")}. Now deploy site/ (with latest.json) to devspro.codevionix.com.`);
+  console.log(`Release ${tag} has ${[...files, ...extras].map((f) => basename(f)).join(", ")}. Now deploy site/ (with latest.json) to devspro.codevionix.com.`);
 }
 
 /* --------------------------------------------------------------------- main -- */

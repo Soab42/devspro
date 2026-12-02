@@ -44,7 +44,22 @@ fn prepare_helper_sidecar() {
     let dest = binaries_dir.join(dest_name);
 
     let bin_name = if is_windows { "ldm-helper.exe" } else { "ldm-helper" };
-    let built_helper = manifest_dir.join("target").join(&profile).join(bin_name);
+    // A build for an explicit `--target` (each half of a universal macOS build is one)
+    // puts the helper under `target/<triple>/<profile>/`; a plain build, under
+    // `target/<profile>/`. In a cross build the plain folder holds the host's helper,
+    // the wrong architecture, so the per-triple one wins — unless it is a leftover
+    // older than the plain one, from some earlier `--target` build.
+    let target_root = std::env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| manifest_dir.join("target"));
+    let per_triple = target_root.join(&target_triple).join(&profile).join(bin_name);
+    let plain = target_root.join(&profile).join(bin_name);
+    let modified = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let built_helper = match (modified(&per_triple), modified(&plain)) {
+        (Some(t), Some(p)) if p > t && target_triple == std::env::var("HOST").unwrap_or_default() => plain,
+        (Some(_), _) => per_triple,
+        _ => plain,
+    };
 
     if built_helper.exists() {
         if let Err(e) = std::fs::copy(&built_helper, &dest) {

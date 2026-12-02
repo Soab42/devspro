@@ -71,6 +71,11 @@ pub fn cli_binary(version: Option<&str>) -> String {
 
 /// The `fastcgi_pass` for a site that didn't pin a version.
 pub fn require_target() -> Result<String, String> {
+    // macOS starts the newest installed Homebrew pool, as the user, when none is running.
+    #[cfg(target_os = "macos")]
+    if let Some(pass) = detect().fastcgi_pass.or_else(|| platform::start_default().map(|v| v.fastcgi_pass)) {
+        return Ok(pass);
+    }
     detect().fastcgi_pass.ok_or_else(platform::install_hint)
 }
 

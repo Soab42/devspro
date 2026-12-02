@@ -12,17 +12,23 @@
 //! `my_uid`, `read_meminfo`) and the two constants come from `super::windows` instead,
 //! filling the same `Proc` and `MemInfoKb`; the parsers stay, as plain functions.
 
-// The parsers are only called from the Linux readers (and the tests) on Windows.
-#![cfg_attr(windows, allow(dead_code))]
+// The parsers are only called from the Linux readers (and the tests) on Windows and macOS.
+#![cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 
 use super::MemoryInfo;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use std::fs;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use std::sync::OnceLock;
 
 #[cfg(windows)]
 pub use super::windows::{my_uid, read_meminfo, read_proc, read_start_time, scan, CLK_TCK, COMM_MAX};
+
+/// macOS has no `/proc`: the same readers run `ps`, `sysctl` and `vm_stat` (see
+/// `super::macos`). `CLK_TCK` and `COMM_MAX` below hold there too — `ps` gives CPU
+/// time in hundredths of a second, and its names are never cut short.
+#[cfg(target_os = "macos")]
+pub use super::macos::{my_uid, read_meminfo, read_proc, read_start_time, scan};
 
 /// Clock ticks per second for `utime`, `stime` and `starttime`. The kernel
 /// exports these in USER_HZ, which is 100 on every architecture Linux userspace
@@ -147,7 +153,7 @@ impl Proc {
 }
 
 /// `None` when the process is gone (or vanished halfway through being read).
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn read_proc(pid: u32) -> Option<Proc> {
     let stat = parse_stat(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)?;
     let status = parse_status(&fs::read_to_string(format!("/proc/{pid}/status")).ok()?);
@@ -167,8 +173,8 @@ pub fn read_proc(pid: u32) -> Option<Proc> {
 }
 
 /// Every process visible in `/proc`, in pid order. Empty where there is no
-/// `/proc` (macOS).
-#[cfg(not(windows))]
+/// `/proc`.
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn scan() -> Vec<Proc> {
     let Ok(entries) = fs::read_dir("/proc") else {
         return Vec::new();
@@ -182,14 +188,14 @@ pub fn scan() -> Vec<Proc> {
 }
 
 /// Just the start time — the identity re-read right before a signal.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn read_start_time(pid: u32) -> Option<u64> {
     parse_stat(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?).map(|s| s.start_time)
 }
 
-/// The real uid DevsPro runs as. `None` on macOS, which leaves the detected
+/// The real uid DevsPro runs as. `None` without `/proc`, which leaves the detected
 /// list and the full reset empty.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn my_uid() -> Option<u32> {
     static UID: OnceLock<Option<u32>> = OnceLock::new();
     *UID.get_or_init(|| fs::read_to_string("/proc/self/status").ok().and_then(|s| parse_status(&s).uid))
@@ -222,7 +228,7 @@ pub fn parse_meminfo(raw: &str) -> MemInfoKb {
     info
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn read_meminfo() -> MemInfoKb {
     parse_meminfo(&fs::read_to_string("/proc/meminfo").unwrap_or_default())
 }

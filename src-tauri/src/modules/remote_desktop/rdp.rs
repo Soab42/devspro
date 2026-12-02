@@ -16,6 +16,10 @@
 //! which takes a `.rdp` file and finds the password in Credential Manager
 //! rather than on its command line (see `mstsc.rs`); a Windows build of
 //! FreeRDP is offered too when one is installed.
+//!
+//! On macOS Microsoft's Windows App (or its predecessor, Microsoft Remote
+//! Desktop) is preferred: it is given a `.rdp` file through `open -a`, and asks
+//! for the password itself. Homebrew's FreeRDP builds are offered after it.
 
 use serde::Serialize;
 use std::io::Read;
@@ -29,13 +33,32 @@ pub const EXIT_EVENT: &str = "remote-desktop:rdp-exit";
 
 /// Known clients in order of preference. FreeRDP 3 first: it is the current
 /// series and the one modern distributions package.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 const CANDIDATES: [(&str, &str); 5] = [
     ("xfreerdp3", "FreeRDP 3"),
     ("xfreerdp", "FreeRDP 2"),
     ("wlfreerdp", "FreeRDP (Wayland)"),
     ("remmina", "Remmina"),
     ("rdesktop", "rdesktop"),
+];
+
+/// On macOS, the FreeRDP programs Homebrew's `freerdp` installs: the SDL ones
+/// run natively, `xfreerdp` needs XQuartz. Microsoft's own client is an app
+/// bundle rather than a program on PATH, and is found separately (`MAC_APPS`).
+#[cfg(target_os = "macos")]
+const CANDIDATES: [(&str, &str); 4] = [
+    ("sdl3-freerdp", "FreeRDP (SDL3)"),
+    ("sdl-freerdp", "FreeRDP (SDL)"),
+    ("xfreerdp3", "FreeRDP 3 (XQuartz)"),
+    ("xfreerdp", "FreeRDP 2 (XQuartz)"),
+];
+
+/// Microsoft's RDP client for the Mac, under its current name and the one it
+/// had until 2024: (id, label, bundle). Preferred over FreeRDP when present.
+#[cfg(target_os = "macos")]
+const MAC_APPS: [(&str, &str, &str); 2] = [
+    ("windows-app", "Windows App", "Windows App.app"),
+    ("microsoft-remote-desktop", "Microsoft Remote Desktop", "Microsoft Remote Desktop.app"),
 ];
 
 /// On Windows, the client every edition ships first, then FreeRDP's Windows
@@ -152,6 +175,56 @@ pub fn detect(path_var: &str) -> Vec<RdpClient> {
         .collect()
 }
 
+/// Every client found: on macOS Microsoft's app bundles first, then whatever
+/// RDP program is on the search path.
+fn installed() -> Vec<RdpClient> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut clients = mac_apps(&mac_app_dirs());
+        clients.extend(detect(&search_path()));
+        clients
+    }
+    #[cfg(not(target_os = "macos"))]
+    detect(&search_path())
+}
+
+/// Windows App reads the connection from a `.rdp` file, which can't carry a
+/// password, and has no command line to pass one on.
+#[cfg(target_os = "macos")]
+const PASSWORD_TYPED_IN_APP: &str = "It can't be handed a password from here: it asks for it in its own window when it connects, and can keep it in your keychain.";
+
+/// Where app bundles are installed: system-wide, then the user's own folder.
+#[cfg(target_os = "macos")]
+fn mac_app_dirs() -> Vec<PathBuf> {
+    let mut dirs = vec![PathBuf::from("/Applications")];
+    if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(Path::new(&home).join("Applications"));
+    }
+    dirs
+}
+
+/// The Microsoft clients installed in `dirs`, each once, in `MAC_APPS` order.
+#[cfg(target_os = "macos")]
+fn mac_apps(dirs: &[PathBuf]) -> Vec<RdpClient> {
+    MAC_APPS
+        .iter()
+        .filter_map(|(id, label, bundle)| {
+            let path = dirs.iter().map(|d| d.join(bundle)).find(|p| p.is_dir())?;
+            Some(RdpClient {
+                id: id.to_string(),
+                label: label.to_string(),
+                path: path.to_string_lossy().into_owned(),
+                password_note: PASSWORD_TYPED_IN_APP.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// An app bundle, opened through `open` rather than run.
+fn is_app_bundle(client: &str) -> bool {
+    cfg!(target_os = "macos") && matches!(client, "windows-app" | "microsoft-remote-desktop")
+}
+
 /// The argument list for one client. Pure, so the FreeRDP 2/3 flag
 /// differences — the ones that break a launch silently — are pinned by tests.
 pub fn arguments(client: &str, desktop: &RemoteDesktop, password: Option<&str>) -> Vec<String> {
@@ -218,7 +291,7 @@ pub fn arguments(client: &str, desktop: &RemoteDesktop, password: Option<&str>) 
 
 #[tauri::command(async)]
 pub fn remote_desktop_rdp_clients() -> Vec<RdpClient> {
-    detect(&search_path())
+    installed()
 }
 
 #[tauri::command(async)]
@@ -236,13 +309,18 @@ pub fn remote_desktop_rdp_launch(
     if desktop.protocol != "rdp" {
         return Err("this connection is not an RDP connection".to_string());
     }
-    let installed = detect(&search_path());
+    let installed = installed();
     let Some(found) = installed.into_iter().find(|c| c.id == client) else {
         return Err(format!("{client} is not installed (or not on PATH)"));
     };
 
-    let (args, cleanup) = prepare(&found.id, &desktop, password.as_deref())?;
-    let mut command = Command::new(&found.path);
+    let (args, cleanup) = prepare(&found, &desktop, password.as_deref())?;
+    // An app bundle is handed its `.rdp` file by `open`, which returns as soon
+    // as the app has it: its exit says whether the app started, not how the
+    // session went.
+    let bundle = is_app_bundle(&found.id);
+    let program = if bundle { "/usr/bin/open" } else { found.path.as_str() };
+    let mut command = Command::new(program);
     command.args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
@@ -271,6 +349,14 @@ pub fn remote_desktop_rdp_launch(
             let _ = stderr.read_to_string(&mut output);
         }
         let code = child.wait().ok().and_then(|s| s.code());
+        if bundle && code == Some(0) {
+            // The app reads the file after `open` returns; give it time to
+            // before removing it. Nothing to report: the session lives on in
+            // the app, which DevsPro can't watch.
+            std::thread::sleep(BUNDLE_FILE_KEPT);
+            cleanup();
+            return;
+        }
         cleanup();
         let _ = app.emit(EXIT_EVENT, ExitEvent { pid, client: label, code, output: tail(&output, 12) });
     });
@@ -281,16 +367,53 @@ pub fn remote_desktop_rdp_launch(
 /// Undoes whatever a launch set up, once the client has exited.
 type Cleanup = Box<dyn FnOnce() + Send>;
 
+/// How long a `.rdp` file handed to an app bundle is kept for the app to read.
+const BUNDLE_FILE_KEPT: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// The client's arguments, plus whatever must be undone when it exits.
-#[cfg(unix)]
-fn prepare(client: &str, desktop: &RemoteDesktop, password: Option<&str>) -> Result<(Vec<String>, Cleanup), String> {
-    Ok((arguments(client, desktop, password), Box::new(|| {})))
+#[cfg(all(unix, not(target_os = "macos")))]
+fn prepare(client: &RdpClient, desktop: &RemoteDesktop, password: Option<&str>) -> Result<(Vec<String>, Cleanup), String> {
+    Ok((arguments(&client.id, desktop, password), Box::new(|| {})))
+}
+
+/// Windows App gets a `.rdp` file through `open -a`, in a folder only this user
+/// can read, removed again once the app has had it; the password stays out of
+/// it (the app asks). FreeRDP is launched exactly as on Linux.
+#[cfg(target_os = "macos")]
+fn prepare(client: &RdpClient, desktop: &RemoteDesktop, password: Option<&str>) -> Result<(Vec<String>, Cleanup), String> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use std::io::Write;
+    if !is_app_bundle(&client.id) {
+        return Ok((arguments(&client.id, desktop, password), Box::new(|| {})));
+    }
+    let dir = std::env::temp_dir().join("devspro-rdp");
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+    let file = dir.join(format!("{}.rdp", uuid::Uuid::new_v4().simple()));
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&file)
+        .and_then(|mut f| f.write_all(super::rdp_file::rdp_file(desktop).as_bytes()))
+        .map_err(|e| format!("could not write {}: {e}", file.display()))?;
+    let args = vec!["-a".to_string(), client.path.clone(), file.to_string_lossy().into_owned()];
+    Ok((
+        args,
+        Box::new(move || {
+            let _ = std::fs::remove_file(&file);
+        }),
+    ))
 }
 
 /// mstsc gets a `.rdp` file and Credential Manager instead of arguments; the
 /// FreeRDP builds are launched exactly as on Linux.
 #[cfg(windows)]
-fn prepare(client: &str, desktop: &RemoteDesktop, password: Option<&str>) -> Result<(Vec<String>, Cleanup), String> {
+fn prepare(client: &RdpClient, desktop: &RemoteDesktop, password: Option<&str>) -> Result<(Vec<String>, Cleanup), String> {
+    let client = client.id.as_str();
     if client != "mstsc" {
         return Ok((arguments(client, desktop, password), Box::new(|| {})));
     }
@@ -376,7 +499,31 @@ mod tests {
         assert!(args.windows(2).any(|w| w == ["-g", "workarea"]));
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_finds_app_bundles_first_then_homebrew_freerdp() {
+        let root = std::env::temp_dir().join(format!("devspro-rdp-{}", uuid::Uuid::new_v4()));
+        let (system, user, bin) = (root.join("Applications"), root.join("home-Applications"), root.join("bin"));
+        std::fs::create_dir_all(system.join("Microsoft Remote Desktop.app")).unwrap();
+        std::fs::create_dir_all(user.join("Windows App.app")).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        for name in ["sdl-freerdp", "xfreerdp"] {
+            let p = bin.join(name);
+            std::fs::write(&p, "#!/bin/sh\n").unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let apps = mac_apps(&[system.clone(), user.clone()]);
+        assert_eq!(apps.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["windows-app", "microsoft-remote-desktop"]);
+        assert_eq!(apps[0].path, user.join("Windows App.app").to_string_lossy());
+        assert!(apps.iter().all(|c| is_app_bundle(&c.id) && c.password_note == PASSWORD_TYPED_IN_APP));
+        let found = detect(&bin.to_string_lossy());
+        assert_eq!(found.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), vec!["sdl-freerdp", "xfreerdp"]);
+        assert!(!is_app_bundle("sdl-freerdp"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn detect_finds_executables_on_the_given_path_in_preference_order() {
         let dir = std::env::temp_dir().join(format!("devspro-rdp-{}", uuid::Uuid::new_v4()));

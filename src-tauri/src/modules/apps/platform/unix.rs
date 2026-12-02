@@ -1,6 +1,11 @@
 //! Linux/Debian-oriented, as this catalog has been from the start. Every package name,
 //! version probe and install mechanism below is the one the module used before the
 //! platform split — moved, not rewritten.
+//!
+//! macOS compiles this too, for the nvm half it shares (`install_nvm`,
+//! `installed_node_versions`, `home_dir`); everything apt is Linux's alone there.
+
+#![cfg_attr(target_os = "macos", allow(dead_code))]
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -234,11 +239,25 @@ export NVM_DIR="$HOME/.nvm"
 [ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"  # This loads nvm bash_completion
 "#;
 
-/// Appends nvm's loader to ~/.bashrc, and to ~/.zshrc when there is one,
-/// unless the file already loads nvm. Returns the files it changed.
+/// Shell profiles nvm's loader goes into, and whether each is created when missing.
+/// Linux: ~/.bashrc always, ~/.zshrc when there is one.
+const LINUX_PROFILES: &[(&str, bool)] = &[(".bashrc", true), (".zshrc", false)];
+/// macOS: zsh is the default shell, so ~/.zshrc always; Terminal opens bash as a login
+/// shell, which reads ~/.bash_profile, not ~/.bashrc — so that one, when there is one.
+const MAC_PROFILES: &[(&str, bool)] = &[(".zshrc", true), (".bash_profile", false)];
+
+/// Appends nvm's loader to this OS's shell profiles (see `LINUX_PROFILES` and
+/// `MAC_PROFILES`), unless the file already loads nvm. Returns the files it changed.
 fn add_nvm_to_profiles(home: &std::path::Path) -> Vec<String> {
+    add_nvm_to_profiles_in(
+        home,
+        if cfg!(target_os = "macos") { MAC_PROFILES } else { LINUX_PROFILES },
+    )
+}
+
+fn add_nvm_to_profiles_in(home: &std::path::Path, profiles: &[(&str, bool)]) -> Vec<String> {
     let mut changed = Vec::new();
-    for (name, create) in [(".bashrc", true), (".zshrc", false)] {
+    for &(name, create) in profiles {
         let path = home.join(name);
         if !path.exists() && !create {
             continue;
@@ -286,18 +305,36 @@ mod tests {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join(".bashrc"), "alias ll='ls -l'").unwrap();
 
-        assert_eq!(add_nvm_to_profiles(&home), ["~/.bashrc"]);
+        assert_eq!(add_nvm_to_profiles_in(&home, LINUX_PROFILES), ["~/.bashrc"]);
         let bashrc = std::fs::read_to_string(home.join(".bashrc")).unwrap();
         assert!(bashrc.starts_with("alias ll='ls -l'\n"), "{bashrc}");
         assert!(bashrc.contains(r#"\. "$NVM_DIR/nvm.sh""#), "{bashrc}");
         assert!(!home.join(".zshrc").exists());
 
         // Again: already there, nothing added.
-        assert!(add_nvm_to_profiles(&home).is_empty());
+        assert!(add_nvm_to_profiles_in(&home, LINUX_PROFILES).is_empty());
         assert_eq!(std::fs::read_to_string(home.join(".bashrc")).unwrap(), bashrc);
 
         std::fs::write(home.join(".zshrc"), "").unwrap();
-        assert_eq!(add_nvm_to_profiles(&home), ["~/.zshrc"]);
+        assert_eq!(add_nvm_to_profiles_in(&home, LINUX_PROFILES), ["~/.zshrc"]);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// macOS's default shell is zsh, so ~/.zshrc is created when missing; ~/.bashrc is
+    /// never touched (a login bash reads ~/.bash_profile instead).
+    #[test]
+    fn on_a_mac_nvm_goes_into_a_created_zshrc() {
+        let home = std::env::temp_dir().join(format!("devspro-nvm-mac-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+
+        assert_eq!(add_nvm_to_profiles_in(&home, MAC_PROFILES), ["~/.zshrc"]);
+        assert!(std::fs::read_to_string(home.join(".zshrc")).unwrap().contains("nvm.sh"));
+        assert!(!home.join(".bashrc").exists());
+        assert!(!home.join(".bash_profile").exists());
+
+        std::fs::write(home.join(".bash_profile"), "export A=1\n").unwrap();
+        assert_eq!(add_nvm_to_profiles_in(&home, MAC_PROFILES), ["~/.bash_profile"]);
         std::fs::remove_dir_all(&home).unwrap();
     }
 

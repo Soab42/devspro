@@ -171,6 +171,8 @@ impl Ready {
     /// The config test, then — where it happens inside the manifest — the reload.
     pub fn test_and_reload_ops(&self) -> Vec<Operation> {
         match self {
+            // A Homebrew nginx on macOS is tested and reloaded as the user, in `after_apply`.
+            Ready::Nginx { config_path, .. } if nginx::runs_as_user(config_path) => Vec::new(),
             Ready::Nginx { binary_path, .. } => nginx::test_and_reload_ops(binary_path),
             Ready::Apache(detection) => {
                 let binary_path = detection.binary_path.clone().unwrap_or_default();
@@ -184,11 +186,26 @@ impl Ready {
         }
     }
 
+    /// Whether the config test happens in `after_apply` rather than inside the manifest —
+    /// true only for a Homebrew nginx on macOS (`nginx::runs_as_user`). Callers that roll
+    /// back or record a choice once the server accepted the config wait for `after_apply`
+    /// then.
+    pub fn tests_after_apply(&self) -> bool {
+        match self {
+            Ready::Nginx { config_path, .. } => nginx::runs_as_user(config_path),
+            Ready::Apache(_) => false,
+        }
+    }
+
     /// Whatever has to happen after the manifest succeeded and cannot happen inside it —
-    /// on Windows, restarting Apache unelevated. `Ok(Some(note))` is something the user
+    /// on Windows, restarting Apache unelevated; on macOS, testing and reloading a
+    /// Homebrew nginx as the user. `Ok(Some(note))` is something the user
     /// should be told even though nothing failed.
     pub fn after_apply(&self) -> Result<Option<String>, String> {
         match self {
+            Ready::Nginx { binary_path, config_path } if nginx::runs_as_user(config_path) => {
+                nginx::test_and_reload_unelevated(binary_path)
+            }
             Ready::Nginx { .. } => Ok(None),
             Ready::Apache(detection) => apache::platform::after_apply(
                 detection.binary_path.as_deref().unwrap_or_default(),

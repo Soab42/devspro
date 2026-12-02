@@ -1,6 +1,7 @@
 import { createContext, ReactNode, useContext, useEffect, useState } from "react";
 import { FingerprintPattern, ScanFace } from "../ui/icons";
 import { invoke } from "@tauri-apps/api/core";
+import { isMac } from "../app/platform";
 
 export interface Profile {
   id: string;
@@ -16,12 +17,20 @@ type AuthStatus = "loading" | "no-profile" | "locked" | "unlocked";
 export interface HelloStatus {
   available: boolean;
   enabled: boolean;
-  /** Windows Hello, or on Linux "device authentication" through polkit. */
+  /** Windows Hello, or "device authentication": polkit on Linux, Touch ID or the login password on macOS. */
   kind?: "windows-hello" | "system";
 }
 
 /** What the lock screen and Settings call the OS's check, and its icon. */
 export function deviceAuthWords(kind: HelloStatus["kind"]) {
+  if (kind === "system" && isMac) {
+    return {
+      button: "Unlock with Touch ID",
+      icon: FingerprintPattern,
+      description:
+        "Touch ID, or your Mac's login password where there is no Touch ID, instead of DevsPro's password on the lock screen. The password keeps working; turning this on asks once.",
+    };
+  }
   return kind === "system"
     ? {
         button: "Use device authentication",

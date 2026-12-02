@@ -450,9 +450,37 @@ fn host_client(program: &str) -> Option<String> {
 }
 
 /// Unix packages put the clients on PATH, so there is nowhere else to look.
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "macos")))]
 fn installed_client(_program: &str) -> Option<String> {
     None
+}
+
+/// macOS: Homebrew's client-only and versioned formulae (`libpq`, `mysql-client`,
+/// `postgresql@17`) are keg-only, so their `bin` is off PATH; Postgres.app keeps its
+/// own. Looked for there, newest keg first.
+#[cfg(target_os = "macos")]
+fn installed_client(program: &str) -> Option<String> {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    for prefix in crate::modules::nginx_ssl::brew::candidate_prefixes() {
+        let mut kegs: Vec<std::path::PathBuf> = std::fs::read_dir(prefix.join("opt"))
+            .map(|entries| entries.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default();
+        kegs.retain(|keg| {
+            let name = keg.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            ["libpq", "mysql-client", "mariadb"].contains(&name.as_str())
+                || name.starts_with("postgresql@")
+                || name.starts_with("mysql-client@")
+                || name.starts_with("mysql@")
+        });
+        kegs.sort();
+        kegs.reverse();
+        candidates.extend(kegs.into_iter().map(|keg| keg.join("bin").join(program)));
+    }
+    candidates.push(Path::new("/Applications/Postgres.app/Contents/Versions/latest/bin").join(program));
+    candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .map(|p| p.to_string_lossy().into_owned())
 }
 
 /// The MySQL, MariaDB and PostgreSQL installers for Windows, and the Laragon and XAMPP

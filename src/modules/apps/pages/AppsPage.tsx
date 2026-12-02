@@ -2,7 +2,7 @@ import { useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useConfirm } from "../../../app/ConfirmContext";
 import { useModule } from "../../../app/ModuleRegistry";
-import { isWindows } from "../../../app/platform";
+import { isMac, isWindows } from "../../../app/platform";
 import {
   ActionGroup,
   Badge,
@@ -416,6 +416,12 @@ const UNPRIVILEGED = new Set(["npm", "git", "binary"]);
  * tools come from, and what it asks for.
  */
 export function headerText(rows: AppStatus[]): string {
+  // Homebrew installs as the user and refuses to run as root, so on a Mac
+  // nothing on this page asks for a password (Xcode's tools have their own
+  // installer window).
+  if (isMac) {
+    return "Install developer tools. System packages come from Homebrew and install as you — no password needed.";
+  }
   const manager = rows.find((a) => !UNPRIVILEGED.has(a.method))?.method;
   const from = manager ? ` come from ${manager} and` : "";
   return isWindows

@@ -69,8 +69,43 @@ mod session {
             .collect()
     }
 
-    /// Without `/proc` only the shell's own process group can be found.
-    #[cfg(not(target_os = "linux"))]
+    /// macOS has no `/proc`: every pid comes from `proc_listallpids`, and each
+    /// one's session from `getsid`, which macOS answers for any process. Only
+    /// exact members of the session match, so nothing outside the terminal is
+    /// ever signalled.
+    #[cfg(target_os = "macos")]
+    pub fn members(sid: u32) -> Vec<u32> {
+        all_pids()
+            .into_iter()
+            .filter(|&pid| pid > 0)
+            // SAFETY: getsid only reads the process table; a gone pid is -1.
+            .filter(|&pid| unsafe { libc::getsid(pid as libc::pid_t) } == sid as libc::pid_t)
+            .collect()
+    }
+
+    /// Every pid on the machine. The list is sized from a first call with no
+    /// buffer, plus headroom for processes started in between.
+    #[cfg(target_os = "macos")]
+    fn all_pids() -> Vec<u32> {
+        // SAFETY: a null buffer asks only for the count.
+        let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+        if count <= 0 {
+            return Vec::new();
+        }
+        let mut pids: Vec<libc::pid_t> = vec![0; count as usize + 64];
+        let bytes = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+        // SAFETY: the buffer holds `bytes` bytes of pid_t.
+        let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+        if n <= 0 {
+            return Vec::new();
+        }
+        pids.truncate((n as usize).min(pids.len()));
+        pids.into_iter().filter(|&p| p > 0).map(|p| p as u32).collect()
+    }
+
+    /// Neither `/proc` nor `proc_listallpids`: only the shell's own process
+    /// group can be found.
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     pub fn members(_sid: u32) -> Vec<u32> {
         Vec::new()
     }
@@ -375,7 +410,7 @@ fn build_command(
             }
             #[cfg(not(windows))]
             let (shell, args) = {
-                let (shell, _) = local_shell(std::env::var("SHELL").ok().as_deref());
+                let (shell, _) = super::shells::ShellLookup::system_default(&super::shells::System);
                 exec_via_shell(&shell, program, &exec.args)
             };
             // No shell wrapping on Windows: the argv runs as given through
@@ -616,11 +651,51 @@ pub fn pty_cwd(state: State<SshState>, id: String) -> Result<Option<String>, Str
     Ok(handle.child.process_id().and_then(proc_cwd))
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn proc_cwd(pid: u32) -> Option<String> {
     std::fs::read_link(format!("/proc/{pid}/cwd"))
         .ok()
         .map(|p| p.to_string_lossy().into_owned())
+}
+
+/// macOS has no `/proc`: the kernel hands the current directory of one of the
+/// user's own processes to `proc_pidinfo(PROC_PIDVNODEPATHINFO)` — what `lsof`
+/// itself reads. `lsof -a -p <pid> -d cwd -Fn` is the fallback should that call
+/// ever be refused.
+#[cfg(target_os = "macos")]
+pub fn proc_cwd(pid: u32) -> Option<String> {
+    let pid = libc::pid_t::try_from(pid).ok()?;
+    // SAFETY: plain C data, all zeroes is a valid value.
+    let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
+    // SAFETY: `info` is a correctly sized out-parameter for this flavor.
+    let n = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDVNODEPATHINFO, 0, (&mut info as *mut libc::proc_vnodepathinfo).cast(), size) };
+    if n == size {
+        // SAFETY: vip_path is MAXPATHLEN c_chars laid out contiguously.
+        let raw: &[u8] = unsafe {
+            std::slice::from_raw_parts(info.pvi_cdir.vip_path.as_ptr().cast::<u8>(), std::mem::size_of_val(&info.pvi_cdir.vip_path))
+        };
+        let path = std::ffi::CStr::from_bytes_until_nul(raw).ok()?.to_string_lossy().into_owned();
+        return (!path.is_empty()).then_some(path);
+    }
+    let out = std::process::Command::new("/usr/sbin/lsof")
+        .args(["-a", "-p", &pid.to_string(), "-d", "cwd", "-Fn"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    parse_lsof_cwd(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// `lsof -Fn` output: one field per line, tagged by its first character —
+/// `p<pid>`, `f<fd>` (here `fcwd`), then `n<path>`. The path is the `n` field.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn parse_lsof_cwd(output: &str) -> Option<String> {
+    output
+        .lines()
+        .find_map(|l| l.strip_prefix('n'))
+        .map(str::to_string)
+        .filter(|p| p.starts_with('/'))
 }
 
 /// Windows has no `/proc`, and another process's working directory is only
@@ -787,6 +862,13 @@ mod tests {
     }
 
     #[test]
+    fn lsof_cwd_output_is_parsed() {
+        assert_eq!(parse_lsof_cwd("p4242\nfcwd\nn/Users/me/My Projects/app\n").as_deref(), Some("/Users/me/My Projects/app"));
+        assert_eq!(parse_lsof_cwd(""), None);
+        assert_eq!(parse_lsof_cwd("p4242\nfcwd\n"), None);
+    }
+
+    #[test]
     fn session_ids_are_restricted() {
         assert!(valid_session_id("6f1c2b8e-1234-4abc-9def-0123456789ab").is_ok());
         assert!(valid_session_id("").is_err());
@@ -823,7 +905,7 @@ mod tests {
     /// SIGTERM outlives its shell unless the whole session is torn down; once
     /// it is, the reader gets EOF so the session can be reaped.
     #[test]
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn terminating_a_session_kills_stubborn_background_jobs() {
         let mut cmd = CommandBuilder::new("sh");
         cmd.env("PS1", "$ ");

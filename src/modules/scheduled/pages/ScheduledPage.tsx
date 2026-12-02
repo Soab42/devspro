@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { isMac } from "../../../app/platform";
 import { useConfirm } from "../../../app/ConfirmContext";
 import { useModule } from "../../../app/ModuleRegistry";
 import { listSites } from "../../nginx-ssl/api";
@@ -233,7 +234,9 @@ export default function ScheduledPage() {
           description={
             ON_WINDOWS
               ? "Tasks are registered with Windows Task Scheduler under a \\DevsPro\\ folder and run while you're signed in; your other scheduled tasks are left untouched."
-              : `Enabled tasks are written to your user ${SCHEDULER_NAME} inside a block DevsPro manages; everything else in it is left untouched.`
+              : isMac
+                ? `Enabled tasks are written to your user ${SCHEDULER_NAME} inside a block DevsPro manages; everything else in it is left untouched. cron runs commands with a bare PATH, so give Homebrew tools in full (/opt/homebrew/bin/php), and a task that reads Documents, Desktop or Downloads needs Full Disk Access for /usr/sbin/cron (System Settings → Privacy & Security).`
+                : `Enabled tasks are written to your user ${SCHEDULER_NAME} inside a block DevsPro manages; everything else in it is left untouched.`
           }
           padding="none"
           isEmpty={!tasks.loading && rows.length === 0}

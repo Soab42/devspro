@@ -15,20 +15,74 @@ use std::fs;
 use std::path::{Component, Path};
 
 /// Never removable, and everything below them is not either.
-#[cfg(not(windows))]
+#[cfg(all(unix, not(target_os = "macos")))]
 const SYSTEM_TREES: &[&str] = &[
     "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/proc", "/sbin", "/sys", "/usr",
 ];
 
 /// Never removable themselves; what is inside is another matter.
-#[cfg(not(windows))]
+#[cfg(all(unix, not(target_os = "macos")))]
 const SYSTEM_DIRS: &[&str] = &[
     "/", "/home", "/media", "/mnt", "/opt", "/root", "/run", "/snap", "/srv", "/tmp", "/var",
 ];
 
 /// Under $HOME: credentials, never a cleaning target.
-#[cfg(not(windows))]
+#[cfg(all(unix, not(target_os = "macos")))]
 const HOME_PROTECTED: &[&str] = &[".ssh", ".gnupg"];
+
+/// Under $HOME, never removable themselves: none on Linux.
+#[cfg(all(unix, not(target_os = "macos")))]
+const HOME_DIRS: &[&str] = &[];
+
+/// macOS: the sealed system, the machine-wide Library and the private
+/// configuration. `/etc` and `/var` are links into `/private`, so both
+/// spellings are listed. `/usr/local` (Intel Homebrew) is under `/usr`, as it
+/// is on Linux.
+#[cfg(target_os = "macos")]
+const SYSTEM_TREES: &[&str] = &[
+    "/System", "/Library", "/bin", "/sbin", "/usr", "/dev", "/etc", "/private/etc", "/private/var/db",
+    "/private/var/root",
+];
+
+/// macOS: never removable themselves. The apps in /Applications and what
+/// Homebrew installed under /opt/homebrew are the user's to remove.
+#[cfg(target_os = "macos")]
+const SYSTEM_DIRS: &[&str] = &[
+    "/", "/Applications", "/Users", "/Users/Shared", "/Volumes", "/Network", "/opt", "/opt/homebrew", "/private",
+    "/private/var", "/private/tmp", "/var", "/tmp", "/cores",
+];
+
+/// macOS, under $HOME: credentials, never a cleaning target.
+#[cfg(target_os = "macos")]
+const HOME_PROTECTED: &[&str] = &[".ssh", ".gnupg", "Library/Keychains"];
+
+/// Under $HOME: iCloud Drive's folder, where removing a file removes it from
+/// every device. None on Linux.
+#[cfg(target_os = "macos")]
+const HOME_SYNCED: &[&str] = &["Library/Mobile Documents"];
+#[cfg(all(unix, not(target_os = "macos")))]
+const HOME_SYNCED: &[&str] = &[];
+
+/// macOS, under $HOME: the folders every account has, never removable
+/// themselves (what is inside them is another matter).
+#[cfg(target_os = "macos")]
+const HOME_DIRS: &[&str] = &[
+    "Library",
+    "Library/Application Support",
+    "Library/Caches",
+    "Library/Containers",
+    "Library/Group Containers",
+    "Library/Preferences",
+    "Applications",
+    "Desktop",
+    "Documents",
+    "Downloads",
+    "Movies",
+    "Music",
+    "Pictures",
+    "Public",
+    ".Trash",
+];
 
 /// Ok when `path` may be removed: absolute, free of `..`, strictly inside one
 /// of `allowed_roots`, reached through no symlink (the path itself included),
@@ -173,6 +227,12 @@ mod platform {
         if let Some(h) = home {
             if HOME_PROTECTED.iter().any(|p| path.starts_with(h.join(p))) {
                 return Err(format!("{shown} holds credentials"));
+            }
+            if HOME_SYNCED.iter().any(|p| path.starts_with(h.join(p))) {
+                return Err(format!("{shown} is in iCloud Drive; removing it there removes it everywhere"));
+            }
+            if HOME_DIRS.iter().any(|d| path == h.join(d)) {
+                return Err(format!("{shown} is a system directory"));
             }
         }
         Ok(())
@@ -471,12 +531,52 @@ mod tests {
         fs::remove_dir_all(&elsewhere).unwrap();
     }
 
-    #[cfg(not(windows))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn rejects_system_directories() {
         let home = Path::new("/home/someone");
         for p in ["/usr/lib/x", "/etc/passwd", "/var", "/proc/1", "/boot/vmlinuz"] {
             assert!(check(Path::new(p), &[Path::new("/")], &[], home).is_err(), "{p}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn rejects_macos_system_folders_and_account_skeleton() {
+        let home = Path::new("/Users/someone");
+        let refused = |p: &str| platform::check_protected(Path::new(p), Some(home)).is_err();
+        for p in [
+            "/System/Library/x",
+            "/Library/Developer/CommandLineTools",
+            "/usr/local/bin/x",
+            "/private/etc/hosts",
+            "/etc/hosts",
+            "/var",
+            "/private/var",
+            "/Applications",
+            "/Users",
+            "/Volumes",
+            "/opt/homebrew",
+            "/Users/someone/Library",
+            "/Users/someone/Library/Caches",
+            "/Users/someone/Desktop",
+            "/Users/someone/.Trash",
+            "/Users/someone/Library/Keychains/login.keychain-db",
+            "/Users/someone/Library/Mobile Documents/com~apple~CloudDocs/x",
+            "/Users/someone/.ssh/id_ed25519",
+        ] {
+            assert!(refused(p), "{p} should be protected");
+        }
+        for p in [
+            "/Applications/Old.app",
+            "/opt/homebrew/Cellar/x",
+            "/Users/someone/Library/Caches/pip",
+            "/Users/someone/Desktop/big.iso",
+            "/Users/someone/.Trash/old.zip",
+            "/private/var/folders/xy/T/x",
+            "/Volumes/Stick/x",
+        ] {
+            assert!(!refused(p), "{p} should be allowed");
         }
     }
 

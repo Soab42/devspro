@@ -209,8 +209,15 @@ impl ShellLookup for System {
     fn system_default(&self) -> (String, Vec<String>) {
         #[cfg(windows)]
         return super::pty::windows_shell();
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         return super::pty::local_shell(std::env::var("SHELL").ok().as_deref());
+        // loginwindow normally hands apps `$SHELL`; when it's missing, the user
+        // record's login shell (what `dscl . -read /Users/$USER UserShell` shows)
+        // is used rather than falling back to `/bin/sh` — zsh on a stock Mac.
+        #[cfg(target_os = "macos")]
+        return super::pty::local_shell(
+            std::env::var("SHELL").ok().filter(|s| !s.trim().is_empty()).or_else(passwd_shell).as_deref(),
+        );
     }
 
     fn find(&self, id: &str) -> Option<ShellOption> {
@@ -219,6 +226,21 @@ impl ShellLookup for System {
 
     fn runnable(&self, program: &str) -> bool {
         Path::new(program).is_file() || crate::modules::tools::program(program).is_some()
+    }
+}
+
+/// The login shell in this user's account record (`pw_shell`).
+#[cfg(target_os = "macos")]
+fn passwd_shell() -> Option<String> {
+    // SAFETY: getpwuid returns a pointer into static storage or null; it is read
+    // at once, before any other passwd call on this thread could replace it.
+    unsafe {
+        let pw = libc::getpwuid(libc::getuid());
+        if pw.is_null() || (*pw).pw_shell.is_null() {
+            return None;
+        }
+        let shell = std::ffi::CStr::from_ptr((*pw).pw_shell).to_string_lossy().into_owned();
+        (!shell.is_empty()).then_some(shell)
     }
 }
 

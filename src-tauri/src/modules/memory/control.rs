@@ -376,7 +376,28 @@ pub fn expand_tilde(command: &str, home: Option<&str>) -> String {
 /// subreaper rather than of DevsPro — which matters: a DevsPro descendant is
 /// invisible to this module, so an app started here would otherwise be one
 /// the Stop button could never reach.
-#[cfg(not(windows))]
+///
+/// macOS has no `setsid` program. There the same end comes from `sh` backgrounding
+/// the program and exiting at once: the program is orphaned to launchd, in the new
+/// process group the `sh` was given.
+#[cfg(target_os = "macos")]
+fn spawn_detached(program: &str, args: &[&str]) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    let mut command = Command::new("/bin/sh");
+    command.arg("-c").arg(r#""$0" "$@" &"#).arg(program).args(args);
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    command.process_group(0);
+    if let Some(home) = std::env::var_os("HOME") {
+        command.current_dir(home);
+    }
+    let mut child = command.spawn().map_err(|e| format!("failed to start {program}: {e}"))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn spawn_detached(program: &str, args: &[&str]) -> Result<(), String> {
     let home = std::env::var_os("HOME");
     let mut command = Command::new("setsid");
@@ -500,8 +521,13 @@ pub fn drop_caches(app: &AppHandle, reclaim_swap: bool) -> Result<Vec<OpResult>,
 }
 
 /// Why there's no Reclaim swap on Windows.
+#[cfg(not(target_os = "macos"))]
 const SWAP_UNSUPPORTED: &str = "not available on Windows: it has no way to move paged-out memory back into RAM \
      on demand — each app's pages come back as the app uses them";
+/// And on macOS, where swap files are managed by the system alone.
+#[cfg(target_os = "macos")]
+const SWAP_UNSUPPORTED: &str = "not available on macOS: the system manages its swap files itself, and each \
+     app's pages come back into RAM as the app uses them";
 
 fn truncate_chars(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {

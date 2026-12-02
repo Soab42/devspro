@@ -86,6 +86,10 @@ fn describe(ports: &[u16], listeners: Option<&[PortEntry]>, server: WebServer) -
                 format!(
                     "Windows refused access to port {port}, but no program is listening on it — the port is most likely reserved by Windows (check `netsh interface ipv4 show excludedportrange protocol=tcp`) or blocked by security software."
                 )
+            } else if cfg!(target_os = "macos") {
+                format!(
+                    "Port {port} is already in use, but DevsPro can't see by which program — it probably runs as another user (or as root). `sudo lsof -nP -iTCP:{port} -sTCP:LISTEN` shows it; stop it, then try again."
+                )
             } else {
                 format!(
                     "Port {port} is already in use, but DevsPro can't see by which program — it probably runs as another user. `sudo ss -tlnp 'sport = :{port}'` shows it; stop it, then try again."

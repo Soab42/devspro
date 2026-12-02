@@ -5,8 +5,9 @@ npm run package
 ```
 
 Produces a `.deb` and an `.rpm` on Linux, and an NSIS installer (`.exe`) on
-Windows. Cross-building is not set up: each platform's artifacts are built on
-that platform.
+Windows. macOS has its own command, `npm run package:mac` (see [macOS](#macos)).
+Cross-building is not set up: each platform's artifacts are built on that
+platform.
 
 Artifacts land in `src-tauri/target/release/bundle/{deb,rpm,nsis}/`.
 
@@ -175,6 +176,85 @@ After installing, open Settings → Elevation helper → **Test elevation**. It
 round-trips a harmless Ping through the real UAC prompt, which is the fastest
 way to confirm the helper is where the app expects and that elevation works.
 
+## macOS
+
+```sh
+npm run package:mac      # on a Mac; scripts/package-mac.sh
+```
+
+One universal app for Apple Silicon and Intel Macs, built for the
+`universal-apple-darwin` target, so its artifacts are under
+`src-tauri/target/universal-apple-darwin/release/bundle/`:
+
+| File | For |
+| --- | --- |
+| `macos/DevsPro.app` | the app |
+| `dmg/DevsPro_<version>_universal.dmg` | what people download (drag to Applications) |
+| `macos/DevsPro_<version>_universal.app.tar.gz` | what the in-app updater downloads |
+
+Needs Xcode's command line tools (`xcode-select --install`), Rust and Node. The
+script adds both Rust Apple targets itself. Settings live in
+`tauri.macos.conf.json` (targets `app` and `dmg`, ad-hoc signing, macOS 11+)
+and `Info.plist` (the sentences macOS shows in its privacy prompts).
+
+### What the script does that `tauri build` doesn't
+
+1. **Builds the helper for both architectures and fuses them** with `lipo`
+   into `binaries/ldm-helper-universal-apple-darwin`. That's the name the bundler
+   looks for in a universal build. Without it, build.rs's placeholder would ship,
+   just as on the other platforms.
+2. **Re-signs inside out** (`codesign --force --sign -` on the helper, then the
+   app), then checks with `codesign --verify --deep --strict`. Apple Silicon
+   refuses to run code with no signature at all. A bundle whose seal doesn't
+   match its contents is reported as "damaged" rather than "unverified".
+3. **Packs the `.app.tar.gz`** for the updater, and remakes the `.dmg` from the
+   re-signed app.
+
+### No Developer ID, no notarization
+
+The app is signed ad hoc (`"signingIdentity": "-"`). That costs nothing and
+needs no Apple account, but Gatekeeper still blocks the first launch of a
+downloaded copy. Since macOS 15, right-click → Open no longer gets past it.
+Say this in the release notes:
+
+> Open DevsPro once; macOS says it can't verify it. Then go to **System
+> Settings → Privacy & Security**, scroll down, click **Open Anyway** next to
+> DevsPro, and confirm. Or, in Terminal:
+> `xattr -dr com.apple.quarantine /Applications/DevsPro.app`
+
+That is needed once per download. Updates installed from inside the app aren't
+quarantined, so they open without it.
+
+The consequences of an ad-hoc signature:
+
+- **Privacy permissions may be asked for again after every update.** The
+  permissions in question are Files & Folders, Full Disk Access and Local
+  Network. macOS ties them to the exact build of an ad-hoc signed app, so it
+  may treat a new version as a new app.
+- **Elevation is `osascript … with administrator privileges`**
+  (src/elevate/platform/macos.rs), macOS's own admin-password dialog. It needs
+  no privileged helper tool installed through SMAppService, so no Developer ID.
+  The helper runs from inside the app bundle. Anything that can rewrite the
+  bundle could swap it, the same exposure as any user-writable app that asks
+  for the admin password.
+- The official Homebrew cask repository no longer takes apps that fail
+  Gatekeeper's check, so a cask would have to live in a tap of our own.
+
+### What the elevated helper does on macOS
+
+| Operation | macOS |
+| --- | --- |
+| Local CA | `security add-trusted-cert -d -r trustRoot` into the System keychain; Firefox through Homebrew's `certutil` (`brew install nss`) |
+| hosts file | `/etc/hosts`, then the DNS cache is flushed (`dscacheutil`, `mDNSResponder`) |
+| Services | launchd labels in the system domain (`kickstart` / `bootout`) |
+| Packages | refused: Homebrew must never run as root, so the app runs `brew` as the user |
+| Drop caches | `purge`; reclaiming swap is not offered |
+| Laravel permissions | group `_www` |
+| Update | unpacks the verified `.app.tar.gz` in `/var/db/devspro-update`, copies it beside the installed app with `ditto`, gives it the old one's owner, and swaps them with two renames |
+
+The in-app updater refuses to run from the disk image or from App
+Translocation's read-only copy, and says to move the app to Applications first.
+
 ## Releasing an update
 
 Installed copies check `https://devspro.codevionix.com/latest.json` a little
@@ -197,7 +277,10 @@ git add -A && git commit -m "Release 0.2.0" && git push
 ```
 
 Run `release:feed` and `release:publish` on the Linux machine and again on the
-Windows one; the feed keeps both platforms' entries for the same version.
+Windows one and the Mac (after `npm run package:mac`); the feed keeps every
+platform's entries for the same version. The Mac's universal archive is listed
+under both `darwin-aarch64-app` and `darwin-x86_64-app`, and its `.dmg` is
+uploaded to the release without going into the feed.
 Deploy `site/latest.json` only after every package it names is uploaded — a
 copy that sees the feed downloads at once.
 
@@ -206,7 +289,10 @@ copy that sees the feed downloads at once.
 `.github/workflows/pages.yml` and `release-windows.yml` were written for
 GitHub Pages and for releases in this repository. Both are disabled on GitHub
 and have to be rewritten for the VPS and `code-vionix/devspro-release` before
-they run again.
+they run again. `release-macos.yml` follows `release-windows.yml` step for step
+(on `macos-latest`, running `npm run package:mac`), so it needs the same
+rewrite. Don't run the Windows and macOS workflows at the same time: both
+commit `site/latest.json`.
 
 ### The signing key
 

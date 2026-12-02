@@ -14,7 +14,7 @@ use super::protect::{self, Guard};
 use super::{AppRow, AppState, MemoryInfo};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -398,7 +398,13 @@ fn systemd_active(units: &[&str]) -> HashSet<String> {
     super::windows::active_services(units)
 }
 
-#[cfg(not(windows))]
+/// On macOS the units are launchd labels in the system domain.
+#[cfg(target_os = "macos")]
+fn systemd_active(units: &[&str]) -> HashSet<String> {
+    super::macos::active_services(units)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn systemd_active(units: &[&str]) -> HashSet<String> {
     if cfg!(not(target_os = "linux")) {
         return HashSet::new();

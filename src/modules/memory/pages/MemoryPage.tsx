@@ -52,6 +52,7 @@ import {
   formatMb,
   FULL_SUPPORT,
   isRunning,
+  isMacOS,
   isWindows,
   processCount,
   STATE_LABEL,
@@ -260,6 +261,11 @@ export default function MemoryPage() {
           <p>
             Frees the RAM Windows keeps as standby cache: recently used files and programs. Nothing
             is closed, though apps may be a little slower while the cache fills up again.
+          </p>
+        ) : isMacOS(support) ? (
+          <p>
+            Runs macOS&apos;s purge, which frees the RAM used to cache files. Nothing is
+            closed, though apps may be a little slower while the cache fills up again.
           </p>
         ) : (
           <p>
