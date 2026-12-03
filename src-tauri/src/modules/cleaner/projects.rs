@@ -112,8 +112,30 @@ fn is_hidden(meta: &fs::Metadata) -> bool {
     meta.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0
 }
 
-#[cfg(not(windows))]
+/// macOS hides `~/Library` and the like with the `UF_HIDDEN` flag, as Finder
+/// does, rather than by a leading dot.
+#[cfg(target_os = "macos")]
+fn is_hidden(meta: &fs::Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt as _;
+    const UF_HIDDEN: u32 = 0x8000;
+    meta.st_flags() & UF_HIDDEN != 0
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 fn is_hidden(_meta: &fs::Metadata) -> bool {
+    false
+}
+
+/// macOS: app bundles ship their own `package.json` and `node_modules`
+/// inside (`Foo.app/Contents/Resources/app`), and `~/Library` holds every
+/// app's data; neither is a project, even when Library has been unhidden.
+#[cfg(target_os = "macos")]
+fn os_skipped(dir: &Path, name: &str) -> bool {
+    name.ends_with(".app") || (name == "Library" && super::home_dir().is_some_and(|h| h == dir))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn os_skipped(_dir: &Path, _name: &str) -> bool {
     false
 }
 
@@ -147,7 +169,7 @@ fn find_projects(root: &Path, scan: &Scan) -> Vec<Found> {
         let Ok(read) = fs::read_dir(&dir) else { continue };
         for entry in read.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || (is_artifact_name(&name) && marker_present(&dir, &name)) {
+            if name.starts_with('.') || (is_artifact_name(&name) && marker_present(&dir, &name)) || os_skipped(&dir, &name) {
                 continue;
             }
             if let Ok(m) = fs::symlink_metadata(entry.path()) {

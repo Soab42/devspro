@@ -37,6 +37,10 @@ pub enum InstallMethod {
     /// A single prebuilt static binary fetched straight from the vendor's release page
     /// into a user-writable directory. Unprivileged like Git/NpmGlobal.
     Binary,
+    /// The OS vendor's own installer, in its own window: Apple's Command Line Tools
+    /// (`xcode-select --install`). macOS only, hence unconstructed elsewhere.
+    #[allow(dead_code)]
+    SystemInstaller,
 }
 
 /// What an app *is*, independent of how any particular OS installs it. Kept in one place so
@@ -293,6 +297,7 @@ fn method_label(method: InstallMethod) -> &'static str {
         InstallMethod::NpmGlobal => "npm",
         InstallMethod::Git => "git",
         InstallMethod::Binary => "binary",
+        InstallMethod::SystemInstaller => "xcode-select",
     }
 }
 
@@ -513,6 +518,17 @@ pub fn apps_install_batch(app: tauri::AppHandle, selections: Vec<InstallSelectio
                     message: result.unwrap_or_else(|e| e),
                 });
             }
+            InstallMethod::SystemInstaller => {
+                #[cfg(target_os = "macos")]
+                let result = platform::install_command_line_tools();
+                #[cfg(not(target_os = "macos"))]
+                let result: Result<String, String> = Err("no system installer on this OS".to_string());
+                outcomes.push(InstallOutcome {
+                    id: id.clone(),
+                    success: result.is_ok(),
+                    message: result.unwrap_or_else(|e| e),
+                });
+            }
             InstallMethod::NpmGlobal => {
                 let result = match def.entry.npm_package {
                     Some(pkg) => npm_install_global(pkg),
@@ -546,6 +562,23 @@ pub fn apps_install_batch(app: tauri::AppHandle, selections: Vec<InstallSelectio
 /// Installs `packages` with this OS's package manager, through the elevated
 /// helper: one admin prompt for all of them. (success, the manager's message).
 fn run_package_manager(
+    app: &tauri::AppHandle,
+    packages: Vec<String>,
+    pinned: std::collections::BTreeMap<String, String>,
+) -> (bool, String) {
+    // macOS: Homebrew, as the user. Never an elevated install — the helper refuses brew,
+    // and there is no apt to fall back to.
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (app, pinned);
+        platform::install_packages(&packages)
+    }
+    #[cfg(not(target_os = "macos"))]
+    run_elevated_package_manager(app, packages, pinned)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn run_elevated_package_manager(
     app: &tauri::AppHandle,
     packages: Vec<String>,
     pinned: std::collections::BTreeMap<String, String>,

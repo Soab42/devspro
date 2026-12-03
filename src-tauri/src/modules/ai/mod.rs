@@ -43,6 +43,7 @@ struct AgentDefinition {
     install: Option<&'static str>,
     /// The PowerShell equivalent on Windows. None where the vendor's installer
     /// is a `curl | bash` script with no Windows counterpart.
+    #[cfg_attr(unix, allow(dead_code))]
     install_windows: Option<&'static str>,
     homepage: Option<&'static str>,
 }
@@ -287,6 +288,11 @@ fn shell_path() -> Option<String> {
 #[cfg(unix)]
 fn extra_dirs() -> Vec<PathBuf> {
     let mut dirs = vec![PathBuf::from("/usr/local/bin")];
+    // Homebrew on Apple Silicon (Intel Macs use /usr/local/bin, above). An app
+    // started from Finder or the Dock gets launchd's bare PATH, without either.
+    if cfg!(target_os = "macos") {
+        dirs.push(PathBuf::from("/opt/homebrew/bin"));
+    }
     if let Ok(home) = std::env::var("HOME") {
         let home = PathBuf::from(home);
         for rel in [".local/bin", "bin", ".npm-global/bin", ".cargo/bin", ".bun/bin", ".opencode/bin"] {

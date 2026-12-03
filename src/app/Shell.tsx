@@ -30,6 +30,7 @@ import {
   openModuleWindow,
 } from "./popout";
 import { currentPopoutHandoff } from "./popoutState";
+import { isMac } from "./platform";
 import { Badge, ErrorBoundary, Icon, IconButton, PageChromeContext, Spinner } from "../ui";
 import {
   Lock,
@@ -49,9 +50,6 @@ import "./Shell.css";
 
 const COLLAPSE_KEY = "devspro:sidebar-collapsed";
 
-const isMac =
-  typeof navigator !== "undefined" &&
-  /Mac|iPhone|iPad/.test(navigator.platform);
 /** Rendered in the launcher trigger; the handler accepts both modifiers regardless. */
 const PALETTE_SHORTCUT = isMac ? "\u2318K" : "Ctrl K";
 
@@ -348,7 +346,7 @@ function MainShell() {
           <IconButton
             icon={PanelRight}
             label={dock.open ? "Hide terminal" : "Show terminal"}
-            shortcut="Ctrl+`"
+            shortcut={isMac ? "⌘`" : "Ctrl+`"}
             aria-keyshortcuts="Control+` Meta+`"
             variant="ghost"
             aria-pressed={dock.open}

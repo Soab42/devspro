@@ -64,15 +64,21 @@ pub enum InstallKind {
     Deb,
     Rpm,
     Nsis,
+    /// macOS: the `.app` bundle, updated from Tauri's `DevsPro.app.tar.gz`.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    App,
 }
 
 impl InstallKind {
-    /// The feed's platform key, named the way Tauri's updater names them.
+    /// The feed's platform key, named the way Tauri's updater names them. A
+    /// universal macOS build is listed under both `darwin-aarch64-app` and
+    /// `darwin-x86_64-app`, pointing at the same archive.
     fn feed_key(self) -> String {
         let (os, installer) = match self {
             InstallKind::Deb => ("linux", "deb"),
             InstallKind::Rpm => ("linux", "rpm"),
             InstallKind::Nsis => ("windows", "nsis"),
+            InstallKind::App => ("darwin", "app"),
         };
         format!("{os}-{}-{installer}", std::env::consts::ARCH)
     }
@@ -82,6 +88,7 @@ impl InstallKind {
             InstallKind::Deb => "deb",
             InstallKind::Rpm => "rpm",
             InstallKind::Nsis => "exe",
+            InstallKind::App => "app.tar.gz",
         }
     }
 }
@@ -178,7 +185,29 @@ fn detect_install(app: &AppHandle) -> Result<InstallKind, String> {
             Err("DevsPro wasn't installed from its .deb or .rpm package, so it can't update itself. Download the new version from the website instead.".to_string())
         }
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    // macOS: only a copy running from inside an .app bundle can be swapped for a
+    // newer one (the helper works out the bundle from its own path too). A copy on
+    // a read-only disk image would fail halfway, so it is refused up front.
+    #[cfg(target_os = "macos")]
+    {
+        let exe = tauri::process::current_binary(&app.env()).map_err(|e| e.to_string())?;
+        let bundle = exe
+            .parent()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.parent())
+            .filter(|b| b.extension().is_some_and(|x| x == "app"))
+            .ok_or("DevsPro isn't running from an .app bundle, so it can't update itself.")?;
+        if bundle.starts_with("/Volumes") {
+            return Err("DevsPro is running from the disk image. Drag it into Applications first, then updates can install themselves.".to_string());
+        }
+        // App Translocation: opened straight from Downloads with the quarantine flag
+        // still set, macOS runs it from a random read-only path.
+        if bundle.to_string_lossy().contains("/AppTranslocation/") {
+            return Err("macOS is running DevsPro from a temporary, read-only copy. Move it into Applications and open it from there, then updates can install themselves.".to_string());
+        }
+        Ok(InstallKind::App)
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = app;
         Err("Updates aren't available on this platform yet.".to_string())
@@ -538,6 +567,7 @@ mod tests {
         assert_eq!(InstallKind::Deb.feed_key(), format!("linux-{arch}-deb"));
         assert_eq!(InstallKind::Rpm.feed_key(), format!("linux-{arch}-rpm"));
         assert_eq!(InstallKind::Nsis.feed_key(), format!("windows-{arch}-nsis"));
+        assert_eq!(InstallKind::App.feed_key(), format!("darwin-{arch}-app"));
     }
 
     #[test]
@@ -556,6 +586,11 @@ mod tests {
         let gh = "https://github.com/code-vionix/devspro-release/releases/download/v0.1.0/DevsPro_0.1.0_amd64.deb";
         assert_eq!(package_file_name(gh, InstallKind::Deb), "DevsPro_0.1.0_amd64.deb");
         assert_eq!(package_file_name("https://x.test/DevsPro_0.2.0_x64-setup.exe?sig=1", InstallKind::Nsis), "DevsPro_0.2.0_x64-setup.exe");
+        assert_eq!(
+            package_file_name("https://x.test/DevsPro_0.2.0_universal.app.tar.gz", InstallKind::App),
+            "DevsPro_0.2.0_universal.app.tar.gz"
+        );
+        assert_eq!(package_file_name("https://x.test/DevsPro.tar.gz", InstallKind::App), "DevsPro-update.app.tar.gz");
         for odd in ["https://x.test/a%20b.deb", "https://x.test/", "https://x.test/pkg.rpm", "https://x.test/.deb", "https://x.test/..%2f.deb"] {
             assert_eq!(package_file_name(odd, InstallKind::Deb), "DevsPro-update.deb", "{odd}");
         }

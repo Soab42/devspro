@@ -2,6 +2,7 @@ mod auth;
 mod db;
 mod elevate;
 mod modules;
+mod path_env;
 mod secrets;
 mod tray;
 
@@ -92,6 +93,8 @@ fn tune_webkit_for_gpu() {
 pub fn run() {
     #[cfg(target_os = "linux")]
     tune_webkit_for_gpu();
+    // First, while this is the only thread: modules find their tools through PATH.
+    path_env::fix_path();
 
     let builder = tauri::Builder::default();
     // First, as the plugin requires. A second launch hands its arguments to
@@ -538,6 +541,16 @@ pub fn run() {
                     event: tauri::WindowEvent::Destroyed,
                     ..
                 } => ssh::pty::kill_owned_by(&app_handle.state::<ssh::SshState>(), &label),
+                // macOS: clicking the Dock icon of an app whose window is hidden
+                // (closed to the menu bar) should bring the window back, as every
+                // Mac app does; without this the click does nothing.
+                #[cfg(target_os = "macos")]
+                tauri::RunEvent::Reopen { has_visible_windows: false, .. } => {
+                    if let Some(window) = app_handle.get_webview_window("main") {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                }
                 _ => {}
             }
         });

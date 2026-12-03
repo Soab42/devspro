@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useConfirm } from "../../../app/ConfirmContext";
-import { isWindows } from "../../../app/platform";
+import { isLinux, isMac, isWindows } from "../../../app/platform";
 import { Button, Callout, Mono, Section, Stack, StatusPill } from "../../../ui";
 import { Check, Download, Play, RefreshCw, RotateCw, Server, Square, X } from "../../../ui/icons";
 import type { Resource } from "../../../ui";
@@ -66,6 +66,8 @@ export default function WebServerTab<T extends Detection>({
   const data = detection.data;
   const isActive = active === server;
   const canControl = Boolean(control && data?.found && !data.managed_by);
+  // Homebrew refuses to run as root, so on a Mac the install runs as the user.
+  const installsAsUser = isMac && data?.package_manager === "brew";
 
   async function run(kind: Busy, action: () => Promise<string>) {
     setBusy(kind);
@@ -180,6 +182,9 @@ export default function WebServerTab<T extends Detection>({
         {data?.found && data.managed_by && (
           <p className="u-muted">{`This ${label} came with ${data.managed_by}, so start and stop it from ${data.managed_by}.`}</p>
         )}
+        {canControl && isMac && (
+          <p className="u-muted">{`DevsPro starts and stops ${label} as you — through brew services when Homebrew installed it — so no password is needed and it keeps running after DevsPro quits.`}</p>
+        )}
         {canControl && isWindows && (
           <p className="u-muted">{`DevsPro runs ${label} itself and stops it when DevsPro quits.`}</p>
         )}
@@ -203,7 +208,9 @@ export default function WebServerTab<T extends Detection>({
           <p className="u-muted">
             Not found on this machine.
             {data?.package_manager
-              ? ` Install it via ${data.package_manager} below — this prompts for your admin password.`
+              ? installsAsUser
+                ? ` Install it via Homebrew below — it installs as you, no password needed.`
+                : ` Install it via ${data.package_manager} below — this prompts for your admin password.`
               : ` ${notFoundHint}`}
           </p>
         )}
@@ -213,7 +220,11 @@ export default function WebServerTab<T extends Detection>({
             <Button variant="primary" icon={Download} loading={busy === "install"} onClick={handleInstall}>
               {`Install ${label} via ${data.package_manager}`}
             </Button>
-            {busy === "install" && <p className="u-muted nginx-hint">Waiting for your admin password…</p>}
+            {busy === "install" && (
+              <p className="u-muted nginx-hint">
+                {installsAsUser ? "Installing with Homebrew — this can take a few minutes…" : "Waiting for your admin password…"}
+              </p>
+            )}
           </div>
         )}
 
@@ -230,7 +241,10 @@ export default function WebServerTab<T extends Detection>({
           </div>
         )}
 
-        {(busy === "reload" || (!isWindows && (busy === "start" || busy === "stop"))) && (
+        {/* On a Mac, nginx is started, stopped and reloaded as the user (see the backend's
+            nginx::platform), so only Linux and Apache's reload wait on a password there. */}
+        {((busy === "reload" && !(isMac && server === "nginx")) ||
+          (isLinux && (busy === "start" || busy === "stop"))) && (
           <p className="u-muted nginx-hint">Waiting for your admin password…</p>
         )}
         {message && <Callout tone="success">{message}</Callout>}

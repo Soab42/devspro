@@ -118,6 +118,26 @@ thread_local! {
     static CONTEXT: RefCell<Option<WebContext>> = const { RefCell::new(None) };
 }
 
+/// The tabs' own persistent WebKit data store on macOS (cookies, local storage,
+/// caches), by a fixed UUID so it is the same one after every restart. Needs
+/// macOS 14; on older systems wry falls back to the default store, which the
+/// app's own UI uses too (see `browser_clear_data`).
+#[cfg(target_os = "macos")]
+const MAC_DATA_STORE: [u8; 16] = [
+    0x6f, 0x2d, 0x9a, 0x41, 0x3c, 0x8e, 0x4b, 0x52, 0x9e, 0x07, 0xd1, 0x5a, 0x22, 0x64, 0xb3, 0x90,
+];
+
+/// Whether WKWebView can give the tabs a data store of their own (macOS 14+).
+#[cfg(target_os = "macos")]
+fn mac_has_own_data_store() -> bool {
+    std::process::Command::new("/usr/sbin/sysctl")
+        .args(["-n", "kern.osproductversion"])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().split('.').next()?.parse::<u32>().ok())
+        .is_some_and(|major| major >= 14)
+}
+
 /// Watches password forms and reports the submitted pair. Runs in the main
 /// frame only; a login form inside a third-party iframe is not ours to save.
 /// Guarded so a page that re-runs scripts can't double-register.
@@ -529,6 +549,14 @@ fn browser_open_inner(
             if let Some(ua) = user_agent.filter(|ua| !ua.trim().is_empty()) {
                 builder = builder.with_user_agent(ua);
             }
+            // WKWebView ignores the context's data directory. Without a store of
+            // their own the tabs would share the app UI's default store — and
+            // "Clear browsing data" would wipe DevsPro's own storage with theirs.
+            #[cfg(target_os = "macos")]
+            {
+                use wry::WebViewBuilderExtDarwin;
+                builder = builder.with_data_store_identifier(MAC_DATA_STORE);
+            }
 
             #[cfg(target_os = "linux")]
             let wv = {
@@ -540,7 +568,9 @@ fn browser_open_inner(
                 wv.webview().show_all();
                 wv
             };
-            // A native child window (WebView2 on Windows) positioned by `with_bounds`.
+            // A native child (WebView2 on Windows, a WKWebView subview on macOS)
+            // positioned by `with_bounds`; wry converts the top-left logical
+            // coordinates to AppKit's, so the frontend's rectangle works as is.
             #[cfg(not(target_os = "linux"))]
             let wv = builder
                 .build_as_child(&window)
@@ -622,7 +652,9 @@ pub fn browser_focus(app: AppHandle, id: String) -> Result<(), String> {
 #[tauri::command]
 pub fn browser_focus_parent(app: AppHandle, window: tauri::Window) -> Result<(), String> {
     on_main(&app, move || {
-        #[cfg(not(target_os = "linux"))]
+        // On macOS wry's focus_parent hands first responder to the window's content
+        // view rather than the app's webview; `focus_app_window` focuses that directly.
+        #[cfg(windows)]
         TABS.with(|tabs| {
             if let Ok(tabs) = tabs.try_borrow() {
                 if let Some(wv) = tabs.values().next() {
@@ -673,6 +705,12 @@ pub fn browser_find(app: AppHandle, id: String, text: String, backwards: bool) -
 /// one context. Needs at least one open tab to reach the context through.
 #[tauri::command]
 pub fn browser_clear_data(app: AppHandle) -> Result<(), String> {
+    // Before macOS 14 the tabs share the default store with DevsPro's own UI,
+    // and clearing it would erase the app's own stored data too.
+    #[cfg(target_os = "macos")]
+    if !mac_has_own_data_store() {
+        return Err("clearing browsing data needs macOS 14 or later, where the browser tabs keep their data apart from DevsPro's own".to_string());
+    }
     on_main(&app, || {
         TABS.with(|tabs| {
             let tabs = tabs.borrow();
@@ -890,7 +928,7 @@ pub struct SystemBrowser {
 
 /// Real engines installed on this machine, for the moments a UA switch isn't
 /// enough. Only ones actually on PATH are listed.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 const KNOWN_BROWSERS: &[(&str, &str, &[&str])] = &[
     ("chrome", "Google Chrome", &["google-chrome", "google-chrome-stable", "google-chrome-beta"]),
     ("chromium", "Chromium", &["chromium", "chromium-browser"]),
@@ -900,13 +938,13 @@ const KNOWN_BROWSERS: &[(&str, &str, &[&str])] = &[
     ("epiphany", "GNOME Web", &["epiphany"]),
 ];
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn on_path(cmd: &str) -> bool {
     let Some(path) = std::env::var_os("PATH") else { return false };
     std::env::split_paths(&path).any(|dir| dir.join(cmd).is_file())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 #[tauri::command(async)]
 pub fn browser_system_browsers() -> Vec<SystemBrowser> {
     KNOWN_BROWSERS
@@ -919,6 +957,48 @@ pub fn browser_system_browsers() -> Vec<SystemBrowser> {
             })
         })
         .collect()
+}
+
+/// Mac browsers are app bundles, not programs on PATH: (id, label, bundle), looked for in
+/// `/Applications` and then `~/Applications`. `command` is the bundle's path, which
+/// `browser_open_in` hands to `open -a`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MAC_BROWSERS: &[(&str, &str, &str)] = &[
+    ("safari", "Safari", "Safari.app"),
+    ("chrome", "Google Chrome", "Google Chrome.app"),
+    ("chromium", "Chromium", "Chromium.app"),
+    ("brave", "Brave", "Brave Browser.app"),
+    ("edge", "Microsoft Edge", "Microsoft Edge.app"),
+    ("firefox", "Firefox", "Firefox.app"),
+    ("arc", "Arc", "Arc.app"),
+    ("opera", "Opera", "Opera.app"),
+    ("vivaldi", "Vivaldi", "Vivaldi.app"),
+];
+
+/// The browsers of `MAC_BROWSERS` installed in any of `dirs`, first match per browser.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn mac_browsers_in(dirs: &[std::path::PathBuf]) -> Vec<SystemBrowser> {
+    MAC_BROWSERS
+        .iter()
+        .filter_map(|(id, label, bundle)| {
+            let found = dirs.iter().map(|d| d.join(bundle)).find(|p| p.is_dir())?;
+            Some(SystemBrowser {
+                id: id.to_string(),
+                label: label.to_string(),
+                command: found.to_string_lossy().into_owned(),
+            })
+        })
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command(async)]
+pub fn browser_system_browsers() -> Vec<SystemBrowser> {
+    let mut dirs = vec![std::path::PathBuf::from("/Applications")];
+    if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(std::path::Path::new(&home).join("Applications"));
+    }
+    mac_browsers_in(&dirs)
 }
 
 /// Windows browsers don't put themselves on PATH, so the Linux lookup finds none of them.
@@ -1006,7 +1086,17 @@ pub fn browser_open_in(browser: String, url: String) -> Result<(), String> {
         .into_iter()
         .find(|b| b.id == browser)
         .ok_or_else(|| format!("{browser} is not installed"))?;
-    crate::modules::tools::command(found.command)
+    // A Mac browser is a bundle: `open -a <bundle> <url>` starts it, or hands an
+    // already running one the URL.
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = crate::modules::tools::command("/usr/bin/open");
+        command.arg("-a").arg(&found.command);
+        command
+    };
+    #[cfg(not(target_os = "macos"))]
+    let mut command = crate::modules::tools::command(&found.command);
+    command
         .arg(url.as_str())
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -1046,6 +1136,25 @@ mod tests {
         assert_eq!(origin_of("http://localhost:3000/login").as_deref(), Some("http://localhost:3000"));
         assert_eq!(origin_of("about:blank"), None);
         assert_eq!(origin_of("garbage"), None);
+    }
+
+    #[test]
+    fn mac_browsers_are_found_as_bundles_system_wide_first() {
+        let root = std::env::temp_dir().join(format!("devspro-browsers-{}", uuid::Uuid::new_v4().simple()));
+        let (system, user) = (root.join("Applications"), root.join("home"));
+        std::fs::create_dir_all(system.join("Safari.app")).unwrap();
+        std::fs::create_dir_all(system.join("Firefox.app")).unwrap();
+        std::fs::create_dir_all(user.join("Firefox.app")).unwrap();
+        std::fs::create_dir_all(user.join("Brave Browser.app")).unwrap();
+        // A file of that name is not a bundle.
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::write(user.join("Arc.app"), "").unwrap();
+        let found = mac_browsers_in(&[system.clone(), user.clone()]);
+        let ids: Vec<&str> = found.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(ids, ["safari", "brave", "firefox"]);
+        assert_eq!(found[2].command, system.join("Firefox.app").to_string_lossy());
+        assert_eq!(found[1].label, "Brave");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

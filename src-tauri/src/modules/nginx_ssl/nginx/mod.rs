@@ -23,8 +23,9 @@ pub struct NginxDetection {
     pub config_path: Option<String>,
     /// The elevated package manager that can install nginx here — `apt`/`dnf`/`pacman` on
     /// Linux, `winget` on Windows — which lets the UI offer a real "Install nginx" button
-    /// instead of just a copyable command. `None` on macOS, where brew must not run as
-    /// root, and on a Windows old enough to predate winget.
+    /// instead of just a copyable command. `brew` on macOS when Homebrew is installed —
+    /// that install runs as the user, never through the helper, since brew must not run
+    /// as root. `None` on a Windows old enough to predate winget.
     pub package_manager: Option<String>,
     pub pid_file: Option<String>,
     /// Whether the pid in `pid_file` is a live nginx right now — not merely whether the
@@ -138,6 +139,37 @@ pub fn test_and_reload_ops(binary_path: &str) -> Vec<crate::elevate::Operation> 
     ]
 }
 
+/// Whether this nginx is the user's own process rather than a system service — a
+/// Homebrew nginx on macOS. Its config test and reload then run unelevated, after the
+/// manifest (`test_and_reload_unelevated`), instead of as root inside it. Always false on
+/// Linux and Windows.
+pub fn runs_as_user(config_path: &str) -> bool {
+    #[cfg(unix)]
+    {
+        platform::runs_as_user(config_path)
+    }
+    #[cfg(windows)]
+    {
+        let _ = config_path;
+        false
+    }
+}
+
+/// The unelevated counterpart of `test_and_reload_ops`, for an nginx that `runs_as_user`.
+/// `Ok(Some(note))` when the config is fine but nginx isn't running to reload.
+pub fn test_and_reload_unelevated(binary_path: &str) -> Result<Option<String>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let pid_file = detect_with(Some(binary_path.to_string())).pid_file;
+        platform::macos::test_and_reload(binary_path, pid_file.as_deref())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = binary_path;
+        Ok(None)
+    }
+}
+
 #[tauri::command(async)]
 pub fn nginx_ssl_detect_nginx(db: tauri::State<crate::db::Db>) -> NginxDetection {
     super::locate::detect_nginx(&db)
@@ -156,7 +188,12 @@ pub fn nginx_ssl_start_nginx(app: tauri::AppHandle, db: tauri::State<crate::db::
         platform::start(nginx.binary_path.as_deref().unwrap_or_default())
             .map_err(|e| super::port_conflict::explain(&e, super::web_server::WebServer::Nginx))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        platform::macos::start(&app, nginx.binary_path.as_deref().unwrap_or_default(), nginx.pid_file.as_deref())
+            .map_err(|e| super::port_conflict::explain(&e, super::web_server::WebServer::Nginx))
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     service_control(&app, "start")
 }
 
@@ -172,7 +209,11 @@ pub fn nginx_ssl_stop_nginx(app: tauri::AppHandle, db: tauri::State<crate::db::D
         }
         platform::stop(nginx.binary_path.as_deref().unwrap_or_default())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        platform::macos::stop(&app, nginx.binary_path.as_deref().unwrap_or_default(), nginx.pid_file.as_deref())
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     {
         let _ = nginx;
         service_control(&app, "stop")
@@ -191,8 +232,9 @@ fn controllable(db: &crate::db::Db) -> Result<NginxDetection, String> {
     Ok(nginx)
 }
 
-/// `systemctl start|stop nginx`, through the elevated helper.
-#[cfg(not(windows))]
+/// `systemctl start|stop nginx`, through the elevated helper. macOS starts and stops
+/// nginx as the user instead — see `platform::macos`.
+#[cfg(all(not(windows), not(target_os = "macos")))]
 fn service_control(app: &tauri::AppHandle, action: &str) -> Result<String, String> {
     let manifest = crate::elevate::OperationManifest {
         allowed_write_prefix: String::new(),
@@ -230,6 +272,10 @@ pub fn on_exit(app: &tauri::AppHandle) {
 pub fn nginx_ssl_install_nginx(app: tauri::AppHandle) -> Result<String, String> {
     let manager = platform::package_manager()
         .ok_or_else(|| "no supported package manager (apt/dnf/pacman/winget) was found".to_string())?;
+    // Homebrew, on macOS only: as the user, never through the helper (which refuses it).
+    if manager == "brew" {
+        return super::brew::install(&platform::install_packages(), &[]);
+    }
 
     let manifest = crate::elevate::OperationManifest {
         allowed_write_prefix: super::app_root_dir(&app)?.to_string_lossy().to_string(),

@@ -4,14 +4,20 @@
  * OS belongs in the backend; this is only for words.
  *
  * Read from the user agent: WebView2 reports "Windows NT" on every Windows
- * build, and `navigator.platform` is deprecated.
+ * build, WKWebView "Macintosh; Intel Mac OS X" on every Mac (Apple Silicon
+ * included), and `navigator.platform` is deprecated.
  */
 export const isWindows =
   typeof navigator !== "undefined" && /Windows/.test(navigator.userAgent);
 
+export const isMac =
+  typeof navigator !== "undefined" && /Macintosh|Mac OS X/.test(navigator.userAgent);
+
+/** Neither Windows nor macOS: the Linux wording (apt, systemd, ~/.local). */
+export const isLinux = !isWindows && !isMac;
+
 /** An example absolute path under the user's home folder, for placeholders. */
 export function examplePath(...parts: string[]): string {
-  return isWindows
-    ? ["C:\\Users\\you", ...parts].join("\\")
-    : ["/home/you", ...parts].join("/");
+  if (isWindows) return ["C:\\Users\\you", ...parts].join("\\");
+  return [isMac ? "/Users/you" : "/home/you", ...parts].join("/");
 }

@@ -16,8 +16,31 @@ use tauri::{AppHandle, State};
 const TAB: &str = "large-files";
 const MAX_RESULTS: usize = 2000;
 
+/// Under $HOME on macOS: owned by another tab (Caches, Docker), or by macOS
+/// itself. `Containers` holds sandboxed apps' data, Docker Desktop's disk
+/// image included; `Mobile Documents` is iCloud Drive, which the guard never
+/// removes from; `Group Containers` is shared app data.
+#[cfg(target_os = "macos")]
+const HOME_SKIPPED: &[&str] = &[
+    ".cache",
+    ".npm",
+    ".pnpm-store",
+    ".cargo",
+    ".rustup",
+    ".gradle",
+    ".m2",
+    ".Trash",
+    "Library/Caches",
+    "Library/pnpm",
+    "Library/Containers",
+    "Library/Group Containers",
+    "Library/Mobile Documents",
+    "Library/Developer/Xcode/DerivedData",
+    "Library/Developer/CoreSimulator/Caches",
+];
+
 /// Under $HOME: owned by another tab, so not offered here.
-#[cfg(not(windows))]
+#[cfg(all(unix, not(target_os = "macos")))]
 const HOME_SKIPPED: &[&str] = &[
     ".cache",
     ".npm",
@@ -479,7 +502,13 @@ mod tests {
     fn skips_other_tabs_folders_and_exclusions() {
         let root = scratch("skips");
         file(&root.join(".cache/a.bin"), 128);
-        let other_tab = if cfg!(windows) { "AppData/Local/Temp/b.bin" } else { ".local/share/Trash/files/b.bin" };
+        let other_tab = if cfg!(windows) {
+            "AppData/Local/Temp/b.bin"
+        } else if cfg!(target_os = "macos") {
+            "Library/Caches/Homebrew/b.bin"
+        } else {
+            ".local/share/Trash/files/b.bin"
+        };
         file(&root.join(other_tab), 128);
         file(&root.join("app/node_modules/c.bin"), 128);
         file(&root.join("app/.next/d.bin"), 128);

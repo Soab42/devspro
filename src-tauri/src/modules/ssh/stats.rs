@@ -2,7 +2,7 @@
 //! pane is doing, MobaXterm-style. One POSIX script reads `/proc`, `df` and
 //! `who`; it runs through `sh` for a local pane and through an exec channel
 //! on the SFTP session's SSH connection for a remote one, so the two produce
-//! the same shape (a local pane on Windows is read through the dashboard's
+//! the same shape (a local pane on Windows or macOS is read through the dashboard's
 //! system sources instead; see `sample_local`). Counters (CPU ticks, network bytes) come back raw and the
 //! frontend turns consecutive samples into percentages and rates.
 
@@ -141,7 +141,7 @@ pub fn parse_sample(output: &str) -> HostSample {
     sample
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn run_local() -> Result<String, String> {
     let out = crate::modules::tools::command("sh")
         .arg("-c")
@@ -151,17 +151,17 @@ fn run_local() -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn sample_local() -> Result<HostSample, String> {
     Ok(parse_sample(&run_local()?))
 }
 
-/// This machine on Windows, where there is no `sh` or `/proc` to run the
-/// script against. The same counters come from the dashboard's Windows
-/// sources instead, in the same units, so the frontend's rate math is
-/// unchanged. Load average and logged-in users have no Windows equivalent
-/// and are left `None` rather than shown as zero.
-#[cfg(windows)]
+/// This machine on Windows and macOS, where there is no `/proc` to run the
+/// script against. The same counters come from the dashboard's system sources
+/// instead, in the same units, so the frontend's rate math is unchanged. On
+/// Windows load average and logged-in users have no equivalent and are left
+/// `None` rather than shown as zero; macOS has both.
+#[cfg(any(windows, target_os = "macos"))]
 fn sample_local() -> Result<HostSample, String> {
     use crate::modules::system::platform;
     let cpu = platform::cpu_sample();
@@ -181,20 +181,63 @@ fn sample_local() -> Result<HostSample, String> {
         })
         .collect();
     Ok(HostSample {
-        hostname: std::env::var("COMPUTERNAME").unwrap_or_default(),
+        hostname: local_hostname(),
         cpu_idle,
         cpu_total,
         mem_total_kb: mem.total_kb,
         mem_available_kb: mem.available_kb,
         swap_total_kb: mem.swap_total_kb,
         swap_free_kb: mem.swap_total_kb.saturating_sub(mem.swap_used_kb),
-        load1: None,
+        load1: local_load1(),
         uptime_seconds: platform::uptime_seconds(),
-        users: None,
+        users: local_users(),
         rx_bytes,
         tx_bytes,
         disks,
     })
+}
+
+#[cfg(windows)]
+fn local_hostname() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
+}
+
+#[cfg(windows)]
+fn local_load1() -> Option<f32> {
+    None
+}
+
+#[cfg(windows)]
+fn local_users() -> Option<u32> {
+    None
+}
+
+/// The short name `hostname` prints, from `gethostname` — `my-mac.local`.
+#[cfg(target_os = "macos")]
+fn local_hostname() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: the buffer is writable for its full length.
+    if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } != 0 {
+        return String::new();
+    }
+    std::ffi::CStr::from_bytes_until_nul(&buf).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+#[cfg(target_os = "macos")]
+fn local_load1() -> Option<f32> {
+    crate::modules::system::platform::load_avg().map(|(one, _, _)| one)
+}
+
+/// Logged-in sessions, as the remote script counts them: `who | wc -l`.
+#[cfg(target_os = "macos")]
+fn local_users() -> Option<u32> {
+    let out = crate::modules::tools::command("who").output().ok()?;
+    Some(count_lines(&String::from_utf8_lossy(&out.stdout)))
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn count_lines(text: &str) -> u32 {
+    text.lines().filter(|l| !l.trim().is_empty()).count() as u32
 }
 
 /// A sample of the local machine, or of the host behind an SFTP session.
@@ -235,6 +278,12 @@ mod tests {
         assert_eq!(s.cpu_total, 0);
         assert!(s.disks.is_empty());
         assert_eq!(parse_sample(""), HostSample { load1: Some(0.0), users: Some(0), ..HostSample::default() });
+    }
+
+    #[test]
+    fn who_output_counts_sessions() {
+        assert_eq!(count_lines("me       console  Dec  2 09:01\nme       ttys000  Dec  2 10:11\n"), 2);
+        assert_eq!(count_lines(""), 0);
     }
 
     #[test]

@@ -41,6 +41,7 @@ export const ADMIN_NOTE = "This asks for your admin password.";
 export const FULL_SUPPORT: Support = { os: "linux", flatpak: true, reclaim_swap: true };
 
 export const isWindows = (support: Support) => support.os === "windows";
+export const isMacOS = (support: Support) => support.os === "macos";
 
 export function processCount(n: number): string {
   return n === 1 ? "1 process" : `${n} processes`;
@@ -94,7 +95,7 @@ export function groupTargets(targets: ResetTarget[]): TargetGroup[] {
 
 /* ------------------------------------------------------------- catalog -- */
 
-/** systemd unit (or Windows service) names, as the elevated helper accepts them. */
+/** systemd unit (Windows service, macOS launchd label) names, as the elevated helper accepts them. */
 export const UNIT_PATTERN = /^[A-Za-z0-9@._:-]{1,128}$/;
 
 export function slugify(name: string): string {

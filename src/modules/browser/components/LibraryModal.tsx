@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isMac } from "../../../app/platform";
 import { Button, Callout, DataTable, IconButton, Modal, ModalFooter, SearchInput, Tabs, TextInput } from "../../../ui";
 import { Bookmark as BookmarkIcon, ChevronDown, ChevronUp, Clock3, Copy, Eye, EyeOff, KeyRound, Pencil, Trash2 } from "../../../ui/icons";
 import {
@@ -130,7 +131,7 @@ function BookmarksPane({
         rows={bookmarks}
         rowKey={(b) => b.id}
         onRowDoubleClick={(b) => onOpen(b.url)}
-        empty={{ icon: BookmarkIcon, title: "No bookmarks yet", description: "Press the star in the address bar, or Ctrl+D, to keep a page." }}
+        empty={{ icon: BookmarkIcon, title: "No bookmarks yet", description: `Press the star in the address bar, or ${isMac ? "⌘D" : "Ctrl+D"}, to keep a page.` }}
         columns={[
           { key: "title", header: "Title", render: (b) => b.title || hostOf(b.url), sortValue: (b) => b.title },
           { key: "url", header: "URL", render: (b) => b.url, mono: true, priority: 2 },

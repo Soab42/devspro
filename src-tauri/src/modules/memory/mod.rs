@@ -8,10 +8,14 @@
 //! process and memory figures come from Win32 (`windows`), stopping is WM_CLOSE then
 //! TerminateProcess, services go through the Service Control Manager, and the cache
 //! that gets dropped is the standby list. Windows has no counterpart for Flatpak apps
-//! or for reclaiming swap, and says so (see `Support`). Elsewhere (macOS) the snapshot
-//! comes back empty and every action says unsupported.
+//! or for reclaiming swap, and says so (see `Support`). On macOS processes come from
+//! `ps`, RAM from `sysctl` and `vm_stat` (`macos`); signals and the rest work as on
+//! Linux, services are launchd labels in the system domain, the cache drop is `purge`,
+//! and there is no Flatpak or swap reclaim either.
 //!
 //! - `procfs`   — parsing `/proc/<pid>/{stat,status,cmdline}` and `/proc/meminfo`.
+//! - `macos`    — the macOS readers standing in for `/proc`, `systemctl is-active`
+//!   and `notify-send`.
 //! - `windows`  — the Windows readers and actions standing in for `/proc`, `kill`,
 //!   `setsid`, `systemctl is-active` and `notify-send`.
 //! - `protect`  — what is never stopped: DevsPro's own tree, its ancestors, the
@@ -24,6 +28,8 @@
 
 pub mod catalog;
 mod control;
+// Parsers compiled everywhere (for their tests); the readers only on macOS.
+pub(crate) mod macos;
 mod procfs;
 mod protect;
 mod sample;
@@ -224,10 +230,10 @@ impl MemoryState {
 }
 
 fn ensure_supported() -> Result<(), String> {
-    if cfg!(any(target_os = "linux", windows)) {
+    if cfg!(any(target_os = "linux", target_os = "macos", windows)) {
         Ok(())
     } else {
-        Err("the Memory module is only supported on Linux and Windows".to_string())
+        Err("the Memory module is only supported on Linux, macOS and Windows".to_string())
     }
 }
 

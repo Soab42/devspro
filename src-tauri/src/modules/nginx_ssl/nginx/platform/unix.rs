@@ -24,6 +24,8 @@ pub fn find_binary() -> Option<String> {
         "/usr/local/bin/nginx",
         "/opt/homebrew/bin/nginx",
         "/opt/homebrew/opt/nginx/bin/nginx",
+        // MacPorts.
+        "/opt/local/sbin/nginx",
     ];
     if let Some(found) = CANDIDATES.iter().find(|p| Path::new(p).exists()) {
         return Some(found.to_string());
@@ -46,9 +48,44 @@ pub fn prefix_for(_binary_path: &str) -> Option<String> {
 /// package (Debian/Ubuntu, RHEL/Fedora) already `include`s `conf.d/*.conf` from
 /// inside `http{}`, so dropping one file there wires our sites in without ever
 /// touching the user's real nginx.conf.
+#[cfg(not(target_os = "macos"))]
 pub fn conf_d_dir(config_path: &str) -> Option<std::path::PathBuf> {
     let dir = Path::new(config_path).parent()?.join("conf.d");
     dir.is_dir().then_some(dir)
+}
+
+/// macOS: Homebrew's nginx.conf (`/opt/homebrew/etc/nginx` on Apple Silicon,
+/// `/usr/local/etc/nginx` on Intel) has no `conf.d` but `include servers/*;` inside
+/// `http{}`, so its `servers` directory is the drop-in one. `devspro.conf` — the fixed
+/// name `EnsureNginxConfDInclude` writes — matches that `*`. A `conf.d` is used instead
+/// where the config includes one (MacPorts, a hand-edited config). Only a directory the
+/// config really includes counts; see `included_drop_in`.
+#[cfg(target_os = "macos")]
+pub fn conf_d_dir(config_path: &str) -> Option<std::path::PathBuf> {
+    let config_dir = Path::new(config_path).parent()?;
+    let text = std::fs::read_to_string(config_path).ok()?;
+    let name = super::included_drop_in(&text, &["conf.d", "servers"])?;
+    let dir = config_dir.join(name);
+    dir.is_dir().then_some(dir)
+}
+
+/// Whether this nginx runs as the user rather than as root: Homebrew's, whose config the
+/// user owns. Such an nginx is tested and reloaded unelevated — `nginx -t` run as root
+/// would create its log files root-owned and `chown` its temp directories to `nobody`
+/// (nginx's default `user` when started by root), after which the user's own nginx can
+/// no longer write to either.
+#[cfg(target_os = "macos")]
+pub fn runs_as_user(config_path: &str) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: getuid has no preconditions and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    uid != 0 && std::fs::metadata(config_path).is_ok_and(|m| m.uid() == uid)
+}
+
+/// On Linux nginx is a system service: tested and reloaded as root, through the helper.
+#[cfg(not(target_os = "macos"))]
+pub fn runs_as_user(_config_path: &str) -> bool {
+    false
 }
 
 /// The two operations that wire our sites in, in the order they have always been applied.
@@ -59,10 +96,17 @@ pub fn conf_d_dir(config_path: &str) -> Option<std::path::PathBuf> {
 /// every add/remove: a no-op once the stray block is gone.
 pub fn wire_in_sites_ops(config_path: &str, sites_glob: &str) -> Result<Vec<Operation>, String> {
     let dir = conf_d_dir(config_path).ok_or_else(|| {
-        format!(
-            "could not find a conf.d directory next to {config_path} — this nginx installation doesn't use \
-             the standard layout, so automatic site setup isn't supported for it yet"
-        )
+        if cfg!(target_os = "macos") {
+            format!(
+                "could not find a conf.d or servers directory that {config_path} includes — Homebrew's nginx.conf \
+                 has `include servers/*;` inside http {{}}; add that line (and create the servers folder) and try again"
+            )
+        } else {
+            format!(
+                "could not find a conf.d directory next to {config_path} — this nginx installation doesn't use \
+                 the standard layout, so automatic site setup isn't supported for it yet"
+            )
+        }
     })?;
     Ok(vec![
         Operation::RemoveMarkedBlock {
@@ -141,6 +185,15 @@ pub fn install_packages() -> Vec<String> {
     vec!["nginx".to_string()]
 }
 
+/// macOS: `brew` when Homebrew is installed. Every caller treats "brew" as an install
+/// it runs itself, as the user — never an elevated `InstallPackage`, which the helper
+/// refuses for brew (Homebrew must not run as root).
+#[cfg(target_os = "macos")]
+pub fn package_manager() -> Option<String> {
+    crate::modules::nginx_ssl::brew::find().map(|_| "brew".to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn package_manager() -> Option<String> {
     if !cfg!(target_os = "linux") {
         return None;

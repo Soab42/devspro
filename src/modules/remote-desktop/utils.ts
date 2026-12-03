@@ -61,3 +61,12 @@ export const RDP_INSTALL_HINTS: { label: string; command: string }[] = [
   { label: "Fedora", command: "sudo dnf install freerdp" },
   { label: "Arch", command: "sudo pacman -S freerdp" },
 ];
+
+/**
+ * The same on macOS, where Microsoft's free Windows App (from the App Store) is the
+ * client to have, and Homebrew's FreeRDP the alternative.
+ */
+export const RDP_INSTALL_HINTS_MAC: { label: string; command: string }[] = [
+  { label: "Windows App, from the Mac App Store", command: "open 'macappstore://apps.apple.com/app/id1295203466'" },
+  { label: "Or FreeRDP, with Homebrew", command: "brew install freerdp" },
+];

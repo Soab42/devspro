@@ -1,4 +1,5 @@
 import { Tooltip } from "../../../ui";
+import { isMac } from "../../../app/platform";
 import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Icon } from "../../../ui";
 import { Bookmark as BookmarkIcon, Clock3, Globe, KeyRound, Lock, Search, Star } from "../../../ui/icons";
@@ -176,7 +177,7 @@ export function AddressBar({ url, skin, disabled, bookmarks, bookmarked, logins,
         </div>
       )}
       {url && (
-        <Tooltip content={bookmarked ? "Remove bookmark" : "Bookmark this page"} shortcut="Ctrl+D">
+        <Tooltip content={bookmarked ? "Remove bookmark" : "Bookmark this page"} shortcut={isMac ? "⌘D" : "Ctrl+D"}>
           <button
             type="button"
             className={bookmarked ? "browser-address-button browser-address-star-on" : "browser-address-button"}

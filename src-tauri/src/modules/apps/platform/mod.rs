@@ -23,10 +23,17 @@
 
 use super::InstallMethod;
 
+// Linux. Also compiled on macOS, which shares its nvm half — see `macos.rs`.
 #[cfg(unix)]
 mod unix;
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 pub use unix::*;
+
+/// macOS: Homebrew, as the user.
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::*;
 
 #[cfg(windows)]
 mod windows;

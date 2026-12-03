@@ -40,7 +40,8 @@ pub fn gvfs_root() -> PathBuf {
 /// Never on Windows: Google Drive for desktop there is a drive letter whose
 /// files carry their real names, so there are no titles to look up.
 pub fn names_by_id(path: &Path) -> bool {
-    cfg!(not(windows)) && names_by_id_under(path, &gvfs_root())
+    // GVfs is GNOME's: there is no bridge on Windows or macOS.
+    cfg!(all(unix, not(target_os = "macos"))) && names_by_id_under(path, &gvfs_root())
 }
 
 fn names_by_id_under(path: &Path, root: &Path) -> bool {

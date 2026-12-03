@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMcpChanged } from "../../../app/mcpChanged";
 import { useModule } from "../../../app/ModuleRegistry";
-import { isWindows } from "../../../app/platform";
+import { isMac, isWindows } from "../../../app/platform";
 import { Page, StatusPill, Tabs, useResource } from "../../../ui";
 import { Globe, Server, ShieldCheck } from "../../../ui/icons";
 import {
@@ -22,7 +22,9 @@ import WebServerTab from "./WebServerTab";
 
 const NGINX_NOT_FOUND_HINT = isWindows
   ? "Install it manually, then recheck — unzip the Windows build from nginx.org/en/download.html to C:\\nginx, or add its folder to PATH."
-  : "Install it manually, then recheck — e.g. sudo apt install nginx on Debian/Ubuntu, or brew install nginx on macOS.";
+  : isMac
+    ? "Install Homebrew from brew.sh, then run brew install nginx in a terminal (as yourself, not with sudo) and recheck."
+    : "Install it manually, then recheck — e.g. sudo apt install nginx on Debian/Ubuntu, or brew install nginx on macOS.";
 
 /**
  * Pure router for the module. It owns the one <h1> and the tab strip; the tabs

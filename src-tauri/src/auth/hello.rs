@@ -222,7 +222,73 @@ mod platform {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+/// macOS: LocalAuthentication's "device owner" policy — Touch ID where the Mac
+/// has it (or a paired Apple Watch), the login password otherwise. The system
+/// draws its own sheet ("DevsPro is trying to unlock DevsPro") and answers on a
+/// queue of its own; the command thread waits for that answer. No entitlement is
+/// needed for this policy, so an ad-hoc signed build can use it.
+#[cfg(target_os = "macos")]
+mod platform {
+    use block2::RcBlock;
+    use objc2::runtime::Bool;
+    use objc2_foundation::{NSError, NSString};
+    use objc2_local_authentication::{LAContext, LAError, LAPolicy};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    pub const KIND: &str = "system";
+
+    pub fn available() -> bool {
+        // SAFETY: a fresh context, used only on this thread.
+        let context = unsafe { LAContext::new() };
+        unsafe { context.canEvaluatePolicy_error(LAPolicy::DeviceOwnerAuthentication) }.is_ok()
+    }
+
+    pub fn verify(_app: &tauri::AppHandle, _message: &str) -> Result<(), String> {
+        // SAFETY: the context outlives the evaluation: this waits for the reply
+        // (or gives up and invalidates it) before dropping it.
+        let context = unsafe { LAContext::new() };
+        let (tx, rx) = mpsc::channel::<Result<(), isize>>();
+        let reply = RcBlock::new(move |success: Bool, error: *mut NSError| {
+            let outcome = if success.as_bool() {
+                Ok(())
+            } else {
+                // SAFETY: LocalAuthentication passes a valid NSError or nil.
+                Err(unsafe { error.as_ref() }.map(|e| e.code()).unwrap_or(0))
+            };
+            let _ = tx.send(outcome);
+        });
+        // macOS words it "DevsPro is trying to <reason>".
+        let reason = NSString::from_str("unlock DevsPro");
+        unsafe {
+            context.evaluatePolicy_localizedReason_reply(LAPolicy::DeviceOwnerAuthentication, &reason, &reply)
+        };
+        let outcome = rx.recv_timeout(Duration::from_secs(300));
+        if outcome.is_err() {
+            unsafe { context.invalidate() };
+        }
+        match outcome {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(code)) => Err(describe(LAError(code))),
+            Err(_) => Err("Device authentication timed out; use the password".to_string()),
+        }
+    }
+
+    fn describe(error: LAError) -> String {
+        match error {
+            LAError::UserCancel | LAError::SystemCancel | LAError::AppCancel => {
+                "Device authentication was cancelled".to_string()
+            }
+            LAError::PasscodeNotSet => {
+                "This Mac has no login password, so it can't confirm it's you (System Settings → Users & Groups)".to_string()
+            }
+            LAError::BiometryLockout => "Touch ID is locked after too many tries; use the password".to_string(),
+            _ => "The Mac didn't confirm it's you".to_string(),
+        }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod platform {
     pub const KIND: &str = "system";
 

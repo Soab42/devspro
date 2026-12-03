@@ -7,6 +7,7 @@ import { Button, Callout, IconButton, MenuItem, Spinner } from "../../../ui";
 /* Not from the ui barrel, on purpose — see the note there: importing it through
    the barrel would drag CodeMirror into every page's bundle. */
 import { CodeEditor, CodeEditorHandle } from "../../../ui/CodeEditor";
+import { isMac } from "../../../app/platform";
 import {
   ArrowDown,
   ArrowUp,
@@ -35,6 +36,9 @@ import { errorMessage } from "../utils";
 import ContextMenu, { ContextMenuState } from "./ContextMenu";
 import FileTabBar from "./FileTabBar";
 import GitHistory from "./GitHistory";
+
+/** A shortcut as this OS spells it: `Ctrl+X` on Windows and Linux, `⌘X` on a Mac. */
+const keys = (pc: string, mac: string) => (isMac ? mac : pc);
 
 /* Editor preferences shared by every open file and remembered per viewer. */
 const FORMAT_ON_SAVE = "fm.format-on-save";
@@ -284,7 +288,7 @@ export default function TextViewer({
         if (kind === "cut") view.dispatch({ ...view.state.replaceSelection(""), userEvent: "delete.cut" });
       }
     } catch {
-      flash(`Press Ctrl+${kind === "cut" ? "X" : kind === "copy" ? "C" : "V"} instead`);
+      flash(`Press ${isMac ? "⌘" : "Ctrl+"}${kind === "cut" ? "X" : kind === "copy" ? "C" : "V"} instead`);
     }
     view.focus();
   }
@@ -296,24 +300,24 @@ export default function TextViewer({
     };
     const hasSelection = view.state.selection.ranges.some((r) => !r.empty);
     const items: MenuItem[] = [
-      { key: "format", label: "Format document", icon: WandSparkles, hint: "Shift+Alt+F", disabled: formatting, onClick: () => void format() },
+      { key: "format", label: "Format document", icon: WandSparkles, hint: keys("Shift+Alt+F", "⇧⌥F"), disabled: formatting, onClick: () => void format() },
       { key: "format-on-save", label: "Format on save", icon: formatOnSave ? Check : undefined, onClick: () => setFormatOnSave(!formatOnSave) },
-      { key: "cut", label: "Cut", icon: Scissors, hint: "Ctrl+X", separatorBefore: true, disabled: !hasSelection, onClick: () => void clipboard("cut") },
-      { key: "copy", label: "Copy", icon: Copy, hint: "Ctrl+C", disabled: !hasSelection, onClick: () => void clipboard("copy") },
-      { key: "paste", label: "Paste", icon: ClipboardPaste, hint: "Ctrl+V", onClick: () => void clipboard("paste") },
-      { key: "fold", label: "Fold", icon: FoldVertical, hint: "Ctrl+Shift+[", separatorBefore: true, onClick: run(foldCode) },
-      { key: "unfold", label: "Unfold", icon: UnfoldVertical, hint: "Ctrl+Shift+]", onClick: run(unfoldCode) },
-      { key: "fold-all", label: "Fold all", icon: ChevronsDownUp, hint: "Ctrl+Alt+[", onClick: run(foldAll) },
-      { key: "unfold-all", label: "Unfold all", icon: ChevronsUpDown, hint: "Ctrl+Alt+]", onClick: run(unfoldAll) },
-      { key: "comment", label: "Toggle comment", icon: MessageSquareCode, hint: "Ctrl+/", separatorBefore: true, onClick: run(toggleComment) },
-      { key: "find", label: "Find and replace", icon: Search, hint: "Ctrl+F", onClick: () => editor.current?.openSearch() },
-      { key: "goto", label: "Go to line", hint: "Ctrl+Alt+G", onClick: () => editor.current?.openGotoLine() },
+      { key: "cut", label: "Cut", icon: Scissors, hint: keys("Ctrl+X", "⌘X"), separatorBefore: true, disabled: !hasSelection, onClick: () => void clipboard("cut") },
+      { key: "copy", label: "Copy", icon: Copy, hint: keys("Ctrl+C", "⌘C"), disabled: !hasSelection, onClick: () => void clipboard("copy") },
+      { key: "paste", label: "Paste", icon: ClipboardPaste, hint: keys("Ctrl+V", "⌘V"), onClick: () => void clipboard("paste") },
+      { key: "fold", label: "Fold", icon: FoldVertical, hint: keys("Ctrl+Shift+[", "⌥⌘["), separatorBefore: true, onClick: run(foldCode) },
+      { key: "unfold", label: "Unfold", icon: UnfoldVertical, hint: keys("Ctrl+Shift+]", "⌥⌘]"), onClick: run(unfoldCode) },
+      { key: "fold-all", label: "Fold all", icon: ChevronsDownUp, hint: keys("Ctrl+Alt+[", "⌃⌥["), onClick: run(foldAll) },
+      { key: "unfold-all", label: "Unfold all", icon: ChevronsUpDown, hint: keys("Ctrl+Alt+]", "⌃⌥]"), onClick: run(unfoldAll) },
+      { key: "comment", label: "Toggle comment", icon: MessageSquareCode, hint: keys("Ctrl+/", "⌘/"), separatorBefore: true, onClick: run(toggleComment) },
+      { key: "find", label: "Find and replace", icon: Search, hint: keys("Ctrl+F", "⌘F"), onClick: () => editor.current?.openSearch() },
+      { key: "goto", label: "Go to line", hint: keys("Ctrl+Alt+G", "⌥⌘G"), onClick: () => editor.current?.openGotoLine() },
     ];
     if (base !== null) {
       items.push(
         { key: "changes", label: changesOpen ? "Hide inline changes" : "Show changes inline", icon: GitCompare, separatorBefore: true, onClick: () => setChangesOpen((v) => !v) },
-        { key: "next", label: "Next change", icon: ArrowDown, hint: "Alt+F5", disabled: changes === 0, onClick: () => goToChange(view, 1) },
-        { key: "prev", label: "Previous change", icon: ArrowUp, hint: "Shift+Alt+F5", disabled: changes === 0, onClick: () => goToChange(view, -1) },
+        { key: "next", label: "Next change", icon: ArrowDown, hint: keys("Alt+F5", "⌥F5"), disabled: changes === 0, onClick: () => goToChange(view, 1) },
+        { key: "prev", label: "Previous change", icon: ArrowUp, hint: keys("Shift+Alt+F5", "⇧⌥F5"), disabled: changes === 0, onClick: () => goToChange(view, -1) },
         { key: "blame", label: "Line blame", icon: lineBlame ? Check : undefined, onClick: () => setLineBlame(!lineBlame) },
       );
       const commit = blame ? commitAtCursor(view.state, blame) : null;
@@ -352,7 +356,7 @@ export default function TextViewer({
             <IconButton icon={History} label="File history" size="sm" onClick={() => setHistory({})} />
           </>
         )}
-        <IconButton icon={WandSparkles} label="Format document (Shift+Alt+F)" size="sm" loading={formatting} disabled={original === null} onClick={() => void format()} />
+        <IconButton icon={WandSparkles} label={`Format document (${keys("Shift+Alt+F", "⇧⌥F")})`} size="sm" loading={formatting} disabled={original === null} onClick={() => void format()} />
         <Button variant={dirty ? "primary" : "secondary"} size="sm" icon={Save} loading={saving} disabled={!dirty && !formatOnSave} onClick={() => void save()}>
           Save
         </Button>

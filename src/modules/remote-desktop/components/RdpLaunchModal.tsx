@@ -2,7 +2,16 @@ import { useState } from "react";
 import { Button, Callout, CodeBlock, Field, Form, FormRow, Modal, Select, Stack, TextInput, useResource } from "../../../ui";
 import { ExternalLink, MonitorUp } from "../../../ui/icons";
 import { RemoteDesktop, launchRdp, listRdpClients } from "../api";
-import { RDP_INSTALL_HINTS, desktopLabel, errorMessage } from "../utils";
+import { RDP_INSTALL_HINTS, RDP_INSTALL_HINTS_MAC, desktopLabel, errorMessage } from "../utils";
+import { isMac } from "../../../app/platform";
+
+/**
+ * macOS's Microsoft clients are handed a `.rdp` file, which can't carry a password:
+ * they ask for it in their own window.
+ */
+function asksForPasswordItself(client: string): boolean {
+  return client === "windows-app" || client === "microsoft-remote-desktop";
+}
 
 /**
  * Picks the installed RDP client, asks for the password, and launches. The
@@ -34,7 +43,7 @@ export default function RdpLaunchModal({
     setBusy(true);
     setError(null);
     try {
-      const launched = await launchRdp(desktop.id, chosen, password);
+      const launched = await launchRdp(desktop.id, chosen, asksForPasswordItself(chosen) ? "" : password);
       onLaunched(launched.client);
     } catch (e) {
       setError(errorMessage(e));
@@ -56,8 +65,12 @@ export default function RdpLaunchModal({
           {none ? (
             <Callout tone="warning" title="No RDP client installed">
               <Stack gap={3}>
-                <span>Install FreeRDP (or Remmina), then try again. DevsPro looks for it on your PATH.</span>
-                {RDP_INSTALL_HINTS.map((hint) => (
+                <span>
+                  {isMac
+                    ? "Install Windows App (or FreeRDP), then try again. DevsPro looks for it in Applications and on your PATH."
+                    : "Install FreeRDP (or Remmina), then try again. DevsPro looks for it on your PATH."}
+                </span>
+                {(isMac ? RDP_INSTALL_HINTS_MAC : RDP_INSTALL_HINTS).map((hint) => (
                   <Stack key={hint.label} gap={1}>
                     <span>{hint.label}</span>
                     <CodeBlock>{hint.command}</CodeBlock>
@@ -75,20 +88,26 @@ export default function RdpLaunchModal({
                   options={found.map((c) => ({ value: c.id, label: `${c.label} — ${c.path}` }))}
                 />
               </Field>
-              <Field
-                label="Password"
-                htmlFor="rd-rdp-password"
-                description={chosenClient?.password_note}
-              >
-                <TextInput
-                  id="rd-rdp-password"
-                  type="password"
-                  autoComplete="off"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoFocus
-                />
-              </Field>
+              {asksForPasswordItself(chosen) ? (
+                <Callout tone="info" title={`${chosenClient?.label ?? "The client"} asks for the password itself`}>
+                  {chosenClient?.password_note}
+                </Callout>
+              ) : (
+                <Field
+                  label="Password"
+                  htmlFor="rd-rdp-password"
+                  description={chosenClient?.password_note}
+                >
+                  <TextInput
+                    id="rd-rdp-password"
+                    type="password"
+                    autoComplete="off"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoFocus
+                  />
+                </Field>
+              )}
             </>
           )}
 

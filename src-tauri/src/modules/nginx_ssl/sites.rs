@@ -599,12 +599,25 @@ pub fn nginx_ssl_set_site_limits(
 
     let label = server.label();
     let results = elevate::run(&app, forward)?;
-    if let Some(failed) = results.iter().find(|r| !r.success) {
-        let reason = port_conflict::explain(&failed.message, server.kind());
+    let failed = results.iter().find(|r| !r.success).map(|r| r.message.clone());
+    // A Homebrew nginx on macOS is tested after the manifest, as the user, so its verdict
+    // decides the rollback too. Nowhere else does `after_apply` test anything.
+    let failed = match failed {
+        None if server.tests_after_apply() => server.after_apply().err(),
+        failed => failed,
+    };
+    if let Some(failed) = failed {
+        let reason = port_conflict::explain(&failed, server.kind());
         // Second prompt, but only on the failure path — and the alternative is
         // leaving the server holding a config it just rejected.
         return match elevate::run(&app, rollback) {
-            Ok(_) => Err(format!("{label} rejected these settings, so they were not applied: {reason}")),
+            Ok(_) => Err({
+                if server.tests_after_apply() {
+                    // The previous config was accepted before; reload it back in.
+                    let _ = server.after_apply();
+                }
+                format!("{label} rejected these settings, so they were not applied: {reason}")
+            }),
             Err(rollback_err) => Err(format!(
                 "{label} rejected these settings: {reason}\n\nRestoring the previous config also failed: {rollback_err}. Fix the settings and save again, or disable and re-enable the site."
             )),
@@ -753,7 +766,9 @@ pub fn nginx_ssl_remove_site(app: AppHandle, db: State<crate::db::Db>, id: Strin
         conn.execute("DELETE FROM nginx_ssl_sites WHERE id = ?1", [&id])
             .map_err(|e| e.to_string())?;
     }
-    finish(&server)?;
+    if !server.tests_after_apply() {
+        finish(&server)?;
+    }
     Ok(())
 }
 
@@ -763,9 +778,15 @@ pub fn nginx_ssl_remove_site(app: AppHandle, db: State<crate::db::Db>, id: Strin
 #[tauri::command(async)]
 pub fn nginx_ssl_reload_server(app: AppHandle, db: State<crate::db::Db>, server: WebServer) -> Result<String, String> {
     let ready = web_server::require(&db, server)?;
+    let operations = ready.test_and_reload_ops();
+    // Nothing elevated to do — a Homebrew nginx on macOS, reloaded as the user in
+    // `finish` — so no password prompt for an empty manifest.
+    if operations.is_empty() {
+        return Ok(finish(&ready)?.unwrap_or_else(|| format!("reloaded {}", ready.label())));
+    }
     let manifest = OperationManifest {
         allowed_write_prefix: allowed_write_prefix(&app)?,
-        operations: ready.test_and_reload_ops(),
+        operations,
     };
     let results = elevate::run(&app, manifest)?;
     if let Some(failed) = results.iter().find(|r| !r.success) {
@@ -804,7 +825,18 @@ pub fn nginx_ssl_set_web_server(
     let label = target.label();
 
     let enabled: Vec<&Site> = sites.iter().filter(|s| s.enabled).collect();
+    // A Homebrew nginx on macOS accepts or rejects the config only after the manifest, so
+    // the old server's copies are removed after that verdict rather than inside it. They
+    // sit in the app's own data directory, which the user can delete from unelevated.
+    let tested_after = target.tests_after_apply();
+    let mut after_note = None;
     if !enabled.is_empty() {
+        let old_confs: Vec<PathBuf> = if current != server {
+            let old_dir = current.sites_dir(&app)?;
+            sites.iter().map(|site| old_dir.join(format!("{}.conf", site.slug))).collect()
+        } else {
+            Vec::new()
+        };
         let mut operations = Vec::new();
         for site in &enabled {
             operations.push(Operation::WriteFile {
@@ -814,11 +846,10 @@ pub fn nginx_ssl_set_web_server(
         }
         operations.extend(target.wire_in_ops(&app)?);
         operations.extend(target.test_and_reload_ops());
-        if current != server {
-            let old_dir = current.sites_dir(&app)?;
-            for site in &sites {
+        if !tested_after {
+            for path in &old_confs {
                 operations.push(Operation::RemoveFile {
-                    path: old_dir.join(format!("{}.conf", site.slug)).to_string_lossy().to_string(),
+                    path: path.to_string_lossy().to_string(),
                 });
             }
         }
@@ -827,6 +858,12 @@ pub fn nginx_ssl_set_web_server(
             operations,
         };
         apply(&app, &target, manifest, &format!("could not move the sites to {label}"))?;
+        if tested_after {
+            after_note = finish(&target).map_err(|e| format!("could not move the sites to {label}: {e}"))?;
+            for path in &old_confs {
+                let _ = std::fs::remove_file(path);
+            }
+        }
     }
 
     {
@@ -844,7 +881,8 @@ pub fn nginx_ssl_set_web_server(
         )
     };
     if !enabled.is_empty() {
-        if let Some(note) = finish(&target)? {
+        let note = if tested_after { after_note } else { finish(&target)? };
+        if let Some(note) = note {
             message.push(' ');
             message.push_str(&note);
         }

@@ -109,6 +109,15 @@ fn atomic_write(path: &Path, contents: &str) -> io::Result<()> {
     fs::write(&tmp_path, contents)?;
     if let Ok(meta) = fs::metadata(path) {
         let _ = fs::set_permissions(&tmp_path, meta.permissions());
+        // The replacement is created by root; give it the original's owner, or a
+        // user-owned config (Homebrew's httpd.conf or nginx.conf on macOS) would
+        // come back root-owned and stop being editable — or readable — by the
+        // server running as that user. Files under /etc are root's already.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let _ = std::os::unix::fs::chown(&tmp_path, Some(meta.uid()), Some(meta.gid()));
+        }
     }
     fs::rename(&tmp_path, path)
 }
@@ -787,11 +796,12 @@ fn service_control(action: &str, unit: &str) -> OpResult {
             message: format!("{unit:?} is not a valid unit name — refusing"),
         };
     }
-    #[cfg(windows)]
+    // Windows: the Service Control Manager. macOS: launchd, `unit` being a label.
+    #[cfg(any(windows, target_os = "macos"))]
     {
         platform::service_control(action, unit)
     }
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         match Command::new("systemctl").args([action, "--", unit]).output() {
             Ok(out) if out.status.success() => OpResult {
@@ -814,13 +824,14 @@ fn service_control(action: &str, unit: &str) -> OpResult {
     }
 }
 
-// Windows has its own; see `platform::windows_memory`.
-#[cfg(windows)]
+// Windows has its own (see `platform::windows_memory`), and so does macOS
+// (`purge`, and no swap to reclaim by hand).
+#[cfg(any(windows, target_os = "macos"))]
 use platform::{drop_caches, reclaim_swap};
 
 /// `drop_caches` only frees clean pages, so `sync` first writes the dirty ones
 /// out. A failed sync is reported but doesn't stop the drop.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn drop_caches() -> OpResult {
     let synced = matches!(Command::new("sync").status(), Ok(s) if s.success());
     match fs::write("/proc/sys/vm/drop_caches", "3") {
@@ -841,7 +852,7 @@ fn drop_caches() -> OpResult {
 
 /// The `/proc/meminfo` figures the swap guard needs, in kB:
 /// (swap in use, MemAvailable).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 fn swap_figures(meminfo: &str) -> (u64, u64) {
     let field = |name: &str| {
         meminfo
@@ -854,7 +865,7 @@ fn swap_figures(meminfo: &str) -> (u64, u64) {
 }
 
 #[derive(Debug, PartialEq)]
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 enum SwapPlan {
     /// Nothing in swap.
     Nothing,
@@ -867,7 +878,7 @@ enum SwapPlan {
 /// `swapoff` has to fit everything in swap into RAM, and the kernel will OOM-kill
 /// to make room rather than give up — so refuse when what's in swap is more
 /// than 80 % of MemAvailable.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
 fn plan_swap_reclaim(swap_used_kb: u64, mem_available_kb: u64) -> SwapPlan {
     if swap_used_kb == 0 {
         SwapPlan::Nothing
@@ -882,7 +893,7 @@ fn plan_swap_reclaim(swap_used_kb: u64, mem_available_kb: u64) -> SwapPlan {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn reclaim_swap() -> OpResult {
     let meminfo = match fs::read_to_string("/proc/meminfo") {
         Ok(s) => s,
@@ -1043,11 +1054,16 @@ fn check_update_path(package_path: &str) -> Result<&'static str, String> {
     if !path.is_absolute() || path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
         return Err(format!("{package_path} is not an absolute path without .. — refusing"));
     }
+    // macOS's update is Tauri's updater artifact, `DevsPro.app.tar.gz`: a bundle in a
+    // tarball, which `extension()` alone would only see as "gz".
+    if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".app.tar.gz")) {
+        return Ok("app");
+    }
     match path.extension().and_then(|e| e.to_str()) {
         Some("deb") => Ok("deb"),
         Some("rpm") => Ok("rpm"),
         Some("exe") => Ok("exe"),
-        _ => Err(format!("{package_path} is not a .deb, .rpm or .exe — refusing")),
+        _ => Err(format!("{package_path} is not a .deb, .rpm, .exe or .app.tar.gz — refusing")),
     }
 }
 
@@ -1139,6 +1155,19 @@ fn remove_snap_revision(name: &str, revision: &str) -> OpResult {
     )
 }
 
+/// macOS's resolver caches answers, "no such host" included, so a hosts-file change
+/// is followed by a cache flush there. Elsewhere — and for any other file — this
+/// passes the result through untouched.
+fn after_hosts_change(path: &Path, result: OpResult) -> OpResult {
+    #[cfg(target_os = "macos")]
+    if result.success && names_hosts_file(path) {
+        platform::after_hosts_write();
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = path;
+    result
+}
+
 fn apply(allowed_prefix: &str, op: Operation) -> OpResult {
     match op {
         Operation::Ping => OpResult {
@@ -1147,18 +1176,24 @@ fn apply(allowed_prefix: &str, op: Operation) -> OpResult {
         },
         Operation::WriteFile { path, contents } => write_file_checked(allowed_prefix, &path, &contents),
         Operation::RemoveFile { path } => remove_file_checked(allowed_prefix, &path),
-        Operation::WriteHostsFile { contents } => write_hosts_file(&contents),
+        Operation::WriteHostsFile { contents } => after_hosts_change(&hosts_path(), write_hosts_file(&contents)),
         Operation::SyncMarkedBlock {
             file_path,
             marker_begin,
             marker_end,
             block_lines,
-        } => sync_marked_block(&file_path, &marker_begin, &marker_end, &block_lines),
+        } => after_hosts_change(
+            Path::new(&file_path),
+            sync_marked_block(&file_path, &marker_begin, &marker_end, &block_lines),
+        ),
         Operation::RemoveMarkedBlock {
             file_path,
             marker_begin,
             marker_end,
-        } => remove_marked_block(&file_path, &marker_begin, &marker_end),
+        } => after_hosts_change(
+            Path::new(&file_path),
+            remove_marked_block(&file_path, &marker_begin, &marker_end),
+        ),
         Operation::EnsureNginxConfDInclude { conf_d_dir, sites_glob } => {
             ensure_nginx_confd_include(&conf_d_dir, &sites_glob)
         }
@@ -1818,6 +1853,7 @@ mod update_tests {
         assert_eq!(check_update_path(&abs("DevsPro_0.2.0_amd64.deb")), Ok("deb"));
         assert_eq!(check_update_path(&abs("DevsPro-0.2.0-1.x86_64.rpm")), Ok("rpm"));
         assert_eq!(check_update_path(&abs("DevsPro_0.2.0_x64-setup.exe")), Ok("exe"));
+        assert_eq!(check_update_path(&abs("DevsPro_0.2.0_universal.app.tar.gz")), Ok("app"));
         let parent = std::env::temp_dir().join("..").join("x.deb").to_string_lossy().into_owned();
         for bad in ["relative/DevsPro.deb".to_string(), parent, abs("DevsPro.tar.gz"), abs("deb"), String::new()] {
             let r = install_update(&bad, TEST_SIGNATURE);

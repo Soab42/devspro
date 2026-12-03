@@ -7,21 +7,26 @@
 //!
 //! Nothing here holds a pid: a run may have been started by the scheduler, or by
 //! "Run now" before an app restart. What every run does carry is its log path —
-//! on the command line (Windows) or as its stdout (Linux) — and the id is a
+//! on the command line (Windows) or as its stdout (Linux, macOS) — and the id is a
 //! UUID, so `scheduled-logs/<id>.log` names one task's runs and nothing else.
 //! Only the run's own wrapper processes are matched, so an editor that happens
 //! to have the log open is never touched.
 //!
-//! Other Unix systems have no `/proc` to find runs by and are left as before:
+//! Other Unix systems (neither `/proc` nor macOS's tools) are left as before:
 //! cron's runs there still finish on their own.
 
 #[cfg(target_os = "linux")]
 mod linux;
+// Its parsers are tested on every platform.
+#[cfg(any(target_os = "macos", test))]
+mod macos;
 #[cfg(windows)]
 mod windows;
 
 #[cfg(target_os = "linux")]
 pub use linux::stop_runs;
+#[cfg(target_os = "macos")]
+pub use macos::stop_runs;
 #[cfg(windows)]
 pub use windows::stop_runs;
 

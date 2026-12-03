@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 /** How this copy was installed; decides which package an update needs. */
-export type InstallKind = "deb" | "rpm" | "nsis";
+export type InstallKind = "deb" | "rpm" | "nsis" | "app";
 
 export interface UpdateCheck {
   current_version: string;

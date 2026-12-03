@@ -9,10 +9,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 // Where each cache lives differs per OS; everything else in this file is shared.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 mod unix;
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 use unix as platform;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos as platform;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -369,6 +373,17 @@ mod tests {
         catalog(h).into_iter().map(|e| e.id).collect()
     }
 
+    /// The same cache's folder under $HOME on Linux and on macOS.
+    #[cfg(unix)]
+    fn os(linux: &'static str, mac: &'static str) -> &'static str {
+        if cfg!(target_os = "macos") {
+            mac
+        } else {
+            linux
+        }
+    }
+
+    #[cfg(unix)]
     fn find(h: &Host, id: &str) -> Entry {
         catalog(h).into_iter().find(|e| e.id == id).unwrap_or_else(|| panic!("no entry {id}"))
     }
@@ -379,7 +394,7 @@ mod tests {
         let home = scratch("detect");
         assert!(ids(&host(&home)).is_empty());
         mk(&home, ".npm/_cacache");
-        mk(&home, ".cache/pip");
+        mk(&home, os(".cache/pip", "Library/Caches/pip"));
         mk(&home, ".cargo/registry/src");
         let got = ids(&host(&home));
         assert_eq!(got, vec!["npm", "pip", "cargo-registry"]);
@@ -393,8 +408,8 @@ mod tests {
     fn a_symlinked_cache_dir_is_not_offered() {
         let home = scratch("symlink");
         let elsewhere = scratch("symlink-target");
-        fs::create_dir_all(home.join(".cache")).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, home.join(".cache/pip")).unwrap();
+        fs::create_dir_all(home.join(os(".cache/pip", "Library/Caches/pip")).parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, home.join(os(".cache/pip", "Library/Caches/pip"))).unwrap();
         assert!(ids(&host(&home)).is_empty());
         fs::remove_dir_all(&home).unwrap();
         fs::remove_dir_all(&elsewhere).unwrap();
@@ -404,16 +419,50 @@ mod tests {
     #[test]
     fn risk_levels_follow_the_rules() {
         let home = scratch("risk");
-        for rel in [".cache/pip", ".gradle/caches", ".m2/repository", ".cargo/registry/cache", ".cache/ms-playwright", ".cache/Cypress", ".cache/puppeteer", ".local/share/Trash", ".cache/thumbnails"] {
+        for rel in [
+            os(".cache/pip", "Library/Caches/pip"),
+            ".gradle/caches",
+            ".m2/repository",
+            ".cargo/registry/cache",
+            os(".cache/ms-playwright", "Library/Caches/ms-playwright"),
+            os(".cache/Cypress", "Library/Caches/Cypress"),
+            ".cache/puppeteer",
+            os(".local/share/Trash", ".Trash"),
+            os(".cache/thumbnails", "Library/Caches/node-gyp"),
+        ] {
             mk(&home, rel);
         }
         let h = host(&home);
         assert_eq!(find(&h, "pip").risk, Risk::Safe);
-        assert_eq!(find(&h, "thumbnails").risk, Risk::Safe);
+        assert_eq!(find(&h, os("thumbnails", "node-gyp")).risk, Risk::Safe);
         for id in ["gradle", "m2", "cargo-registry", "playwright", "cypress", "puppeteer"] {
             assert_eq!(find(&h, id).risk, Risk::Review, "{id}");
         }
         assert_eq!(find(&h, "trash").risk, Risk::Danger);
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_offers_xcode_browser_and_editor_caches_with_their_blockers() {
+        let home = scratch("mac");
+        for rel in [
+            "Library/Developer/Xcode/DerivedData",
+            "Library/Developer/CoreSimulator/Caches",
+            "Library/Caches/Google/Chrome",
+            "Library/Caches/Homebrew",
+            "Library/Application Support/Code/CachedData",
+            ".Trash",
+        ] {
+            mk(&home, rel);
+        }
+        let h = host(&home);
+        assert_eq!(ids(&h), vec!["homebrew", "xcode-derived-data", "xcode-simulator-caches", "chrome", "vscode", "trash"]);
+        assert_eq!(find(&h, "xcode-derived-data").blockers, vec![Blocker::Comm("Xcode", &["Xcode"])]);
+        assert_eq!(find(&h, "chrome").blockers, vec![Blocker::Comm("Chrome", &["Google Chrome"])]);
+        assert_eq!(find(&h, "vscode").blockers, vec![Blocker::Bundle("VS Code", &["Visual Studio Code.app"])]);
+        let trash = find(&h, "trash");
+        assert_eq!((trash.risk, trash.action, trash.tool), (Risk::Danger, Action::Empty, None));
         fs::remove_dir_all(&home).unwrap();
     }
 
@@ -475,9 +524,9 @@ mod tests {
     #[test]
     fn jetbrains_offers_only_versions_without_a_config_dir() {
         let home = scratch("jb");
-        mk(&home, ".cache/JetBrains/IntelliJIdea2023.1");
-        mk(&home, ".cache/JetBrains/IntelliJIdea2024.2");
-        mk(&home, ".config/JetBrains/IntelliJIdea2024.2");
+        mk(&home, &format!("{}/IntelliJIdea2023.1", os(".cache/JetBrains", "Library/Caches/JetBrains")));
+        mk(&home, &format!("{}/IntelliJIdea2024.2", os(".cache/JetBrains", "Library/Caches/JetBrains")));
+        mk(&home, &format!("{}/IntelliJIdea2024.2", os(".config/JetBrains", "Library/Application Support/JetBrains")));
         assert_eq!(ids(&host(&home)), vec!["jetbrains-IntelliJIdea2023.1"]);
         fs::remove_dir_all(&home).unwrap();
     }
@@ -532,7 +581,19 @@ mod tests {
     #[test]
     fn each_tool_uses_its_fixed_argv() {
         let home = scratch("argv");
-        for rel in [".npm/_cacache", ".cache/pnpm", ".cache/yarn", ".bun/install/cache", ".cache/composer", ".cache/pip", ".cache/uv", ".cache/go-build", "go/pkg/mod", ".local/share/Trash", ".local/share/pnpm/store"] {
+        for rel in [
+            ".npm/_cacache",
+            os(".cache/pnpm", "Library/Caches/pnpm"),
+            os(".cache/yarn", "Library/Caches/Yarn"),
+            ".bun/install/cache",
+            os(".cache/composer", "Library/Caches/composer"),
+            os(".cache/pip", "Library/Caches/pip"),
+            ".cache/uv",
+            os(".cache/go-build", "Library/Caches/go-build"),
+            "go/pkg/mod",
+            os(".local/share/Trash", ".Trash"),
+            ".local/share/pnpm/store",
+        ] {
             mk(&home, rel);
         }
         let (fp, path) = fake_path(&["npm", "pnpm", "yarn", "bun", "composer", "pip", "uv", "go", "gio"]);
@@ -552,7 +613,12 @@ mod tests {
         assert_eq!(argv("uv"), ("uv", vec!["cache", "clean"]));
         assert_eq!(argv("go-build"), ("go", vec!["clean", "-cache"]));
         assert_eq!(argv("go-mod"), ("go", vec!["clean", "-modcache"]));
-        assert_eq!(argv("trash"), ("gio", vec!["trash", "--empty"]));
+        if cfg!(target_os = "macos") {
+            // ~/.Trash is emptied in place; there is no `gio`.
+            assert_eq!(find(&h, "trash").method(), "delete");
+        } else {
+            assert_eq!(argv("trash"), ("gio", vec!["trash", "--empty"]));
+        }
         assert_eq!(find(&h, "npm").method(), "npm cache clean --force");
         // No tool on PATH: the directory is emptied instead.
         h.path = Vec::new();

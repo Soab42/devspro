@@ -188,6 +188,9 @@ pub enum Operation {
     /// under /var/cache; both refuse a downgrade. Windows: starts the NSIS
     /// installer (`/P /UPDATE /R`) from an Administrators-only copy and returns
     /// at once, since the installer must replace the running app and helper.
+    /// macOS: unpacks the `.app.tar.gz` in a root-only folder and swaps it for
+    /// the installed bundle (the one the helper itself sits in); the helper's
+    /// own version check refuses a downgrade.
     InstallUpdate { package_path: String, signature: String },
 }
 

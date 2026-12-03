@@ -8,7 +8,7 @@
 
 //!
 //! Off Linux each tab is a native child window (WebView2 on Windows), and focus
-//! is the OS's window focus: wry's own `focus` / `focus_parent`.
+//! is the OS's window focus: wry's own `focus` / `focus_parent` (first responder on macOS).
 
 #[cfg(target_os = "linux")]
 use gtk::prelude::*;
@@ -34,7 +34,21 @@ pub fn focus_child(wv: &WebView) -> Result<(), String> {
     wv.focus().map_err(|e| e.to_string())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
 pub fn focus_app_window(window: &tauri::Window) -> Result<(), String> {
     window.set_focus().map_err(|e| e.to_string())
+}
+
+/// macOS: the window made key, and the app's own WKWebView (the window's
+/// webview, labelled like the window) made first responder, so the keyboard
+/// reaches the address bar rather than the window's bare content view.
+#[cfg(target_os = "macos")]
+pub fn focus_app_window(window: &tauri::Window) -> Result<(), String> {
+    window.set_focus().map_err(|e| e.to_string())?;
+    let webviews = window.webviews();
+    let own = webviews.iter().find(|w| w.label() == window.label()).or(webviews.first());
+    match own {
+        Some(webview) => webview.set_focus().map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
 }

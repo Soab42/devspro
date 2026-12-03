@@ -245,6 +245,10 @@ pub fn nginx_ssl_detect_apache(db: tauri::State<crate::db::Db>) -> ApacheDetecti
 pub fn nginx_ssl_install_apache(app: tauri::AppHandle) -> Result<String, String> {
     let manager = platform::package_manager()
         .ok_or_else(|| "no supported package manager (apt/dnf/pacman) was found".to_string())?;
+    // Homebrew, on macOS only: as the user, never through the helper (which refuses it).
+    if manager == "brew" {
+        return super::brew::install(&platform::install_packages(&manager), &[]);
+    }
     let manifest = crate::elevate::OperationManifest {
         allowed_write_prefix: super::app_root_dir(&app)?.to_string_lossy().to_string(),
         operations: vec![crate::elevate::Operation::InstallPackage {

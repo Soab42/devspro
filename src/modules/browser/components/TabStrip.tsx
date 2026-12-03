@@ -1,4 +1,5 @@
 import { Tooltip } from "../../../ui";
+import { isMac } from "../../../app/platform";
 import { MouseEvent, useEffect, useRef, useState } from "react";
 import { Icon } from "../../../ui";
 import { Columns2, Globe, PictureInPicture2, Plus, RotateCw, Star, X, Copy } from "../../../ui/icons";
@@ -105,7 +106,7 @@ export function TabStrip({ tabs, activeId, splitId, onActivate, onClose, onNew, 
           </div>
         );
       })}
-      <Tooltip content="New tab" shortcut="Ctrl+T">
+      <Tooltip content="New tab" shortcut={isMac ? "⌘T" : "Ctrl+T"}>
         <button type="button" className="browser-tab-new" aria-label="New tab" onClick={onNew}>
           <Icon icon={Plus} size="sm" />
         </button>

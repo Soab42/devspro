@@ -153,6 +153,10 @@ pub fn is_session_process(comm: &str, exe_name: &str, cmdline: &str) -> bool {
     if is_windows_session_process(&names, cmdline) {
         return true;
     }
+    #[cfg(target_os = "macos")]
+    if is_macos_session_process(&names, cmdline) {
+        return true;
+    }
     CMDLINE_FRAGMENTS.iter().any(|f| cmdline.contains(f))
 }
 
@@ -210,9 +214,48 @@ fn is_windows_session_process(names: &[String], cmdline: &str) -> bool {
     program.starts_with(windows_dir()) || program.starts_with(r"\systemroot\") || program.starts_with(r"%systemroot%\")
 }
 
+/// macOS's own processes, by name, lowercased: the window server and login, the
+/// Dock, Finder and the menu bar, the daemons everything leans on, and the terminals
+/// (as on Linux, closing one takes every shell in it along).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MACOS_NAMES: &[&str] = &[
+    "kernel_task", "launchd", "windowserver", "loginwindow", "dock", "finder", "systemuiserver",
+    "controlcenter", "notificationcenter", "spotlight", "wallpaper", "windowmanager", "universalcontrol",
+    "textinputmenuagent", "coreservicesuiagent", "securityagent", "screencaptureui", "airplayuiagent",
+    "cfprefsd", "distnoted", "usereventagent", "coreaudiod", "trustd", "secd", "securityd", "opendirectoryd",
+    "configd", "powerd", "logd", "syslogd", "fseventsd", "diskarbitrationd", "mds", "mds_stores",
+    "mdworker", "mdworker_shared", "sharingd", "airportd", "authd", "coreduetd",
+    "terminal", "iterm2", "hyper", "tabby",
+];
+
+/// Where only Apple's own software lives, anywhere in the command line: WebKit's XPC
+/// services — DevsPro's own web content processes, which launchd starts rather than
+/// DevsPro — run from under `/System/Library/` too (inside a cryptex on recent macOS).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MACOS_FRAGMENTS: &[&str] = &["/System/Library/", "/Library/Apple/"];
+
+/// And at the start of the command line only: `/sbin/` alone would also match
+/// Homebrew's `/opt/homebrew/sbin/`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MACOS_PROGRAM_DIRS: &[&str] = &["/sbin/", "/usr/sbin/", "/usr/libexec/"];
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn is_macos_session_process(names: &[String], cmdline: &str) -> bool {
+    names.iter().any(|n| MACOS_NAMES.contains(&n.as_str()) || n.starts_with("com.apple."))
+        || MACOS_FRAGMENTS.iter().any(|f| cmdline.contains(f))
+        || MACOS_PROGRAM_DIRS.iter().any(|d| cmdline.starts_with(d))
+}
+
 /// On Windows the installed build is `DevsPro.exe`, and names there ignore case.
 fn is_devspro(p: &Proc) -> bool {
-    let named = |name: &str| if cfg!(windows) { name.eq_ignore_ascii_case("devspro") } else { name == "devspro" };
+    // The macOS bundle is `DevsPro.app/Contents/MacOS/DevsPro` or `…/devspro`.
+    let named = |name: &str| {
+        if cfg!(any(windows, target_os = "macos")) {
+            name.eq_ignore_ascii_case("devspro")
+        } else {
+            name == "devspro"
+        }
+    };
     named(&p.comm) || named(&p.exe_name)
 }
 
@@ -307,6 +350,11 @@ pub fn is_protected_unit(unit: &str) -> bool {
     let unit = unit.to_ascii_lowercase();
     #[cfg(windows)]
     if PROTECTED_WINDOWS_SERVICES.contains(&unit.as_str()) {
+        return true;
+    }
+    // Apple's own launchd jobs.
+    #[cfg(target_os = "macos")]
+    if unit.starts_with("com.apple.") {
         return true;
     }
     let base = match unit.rsplit_once('.') {
@@ -535,6 +583,36 @@ pub(crate) mod tests {
         }
         for unit in ["nginx", "apache2", "php8.3-fpm", "mysql", "mysql.service", "postgresql@16-main", "docker.socket", "redis-server"] {
             assert!(!is_protected_unit(unit), "{unit}");
+        }
+    }
+
+    #[test]
+    fn macos_own_processes_are_kept_and_apps_are_not() {
+        let check = |comm: &str, cmdline: &str| {
+            let names = [comm.to_lowercase(), proc(10, 1, comm, cmdline).exe_name.to_lowercase()];
+            is_macos_session_process(&names, cmdline)
+        };
+        for (comm, cmdline) in [
+            ("WindowServer", "/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer -daemon"),
+            ("loginwindow", "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow console"),
+            ("Dock", "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"),
+            ("cfprefsd", "/usr/sbin/cfprefsd agent"),
+            ("launchd", "/sbin/launchd"),
+            ("Terminal", "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"),
+            (
+                "com.apple.WebKit.WebContent",
+                "/System/Volumes/Preboot/Cryptexes/OS/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent",
+            ),
+        ] {
+            assert!(check(comm, cmdline), "{comm} should be kept");
+        }
+        for (comm, cmdline) in [
+            ("Google Chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            ("Code Helper (Renderer)", "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Renderer).app/Contents/MacOS/Code Helper (Renderer) --type=renderer"),
+            ("php-fpm", "/opt/homebrew/sbin/php-fpm --nodaemonize"),
+            ("node", "node /Users/u/projects/system-library/server.js"),
+        ] {
+            assert!(!check(comm, cmdline), "{comm} should not be kept");
         }
     }
 }

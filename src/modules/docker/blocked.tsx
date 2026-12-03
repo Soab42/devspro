@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import type { PageStatus, Resource } from "../../ui";
 import { Mono, statusOf, useResource } from "../../ui";
 import { PackageX, PlugZap } from "../../ui/icons";
-import { isWindows } from "../../app/platform";
+import { isMac, isWindows } from "../../app/platform";
 import { detectDocker, startDockerEngine } from "./api";
 import type { DockerDetection } from "./api";
 
@@ -52,6 +52,13 @@ export function dockerBlockedStatus(
               Desktop runs on WSL 2, so Windows may ask to restart; afterwards open
               Docker Desktop once to accept its terms, then come back here.
             </p>
+          ) : isMac ? (
+            <p>
+              This page needs Docker Desktop. Install it from Apps — DevsPro runs{" "}
+              <Mono variant="chip">brew install --cask docker</Mono> as you. Then open
+              Docker Desktop once from Applications to
+              accept its terms, and come back here.
+            </p>
           ) : (
             <p>
               This page needs Docker. Install it from Apps — DevsPro installs the
@@ -67,7 +74,9 @@ export function dockerBlockedStatus(
               href={
                 isWindows
                   ? "https://docs.docker.com/desktop/setup/install/windows-install/"
-                  : "https://docs.docker.com/engine/install/"
+                  : isMac
+                    ? "https://docs.docker.com/desktop/setup/install/mac-install/"
+                    : "https://docs.docker.com/engine/install/"
               }
               target="_blank"
               rel="noreferrer"
@@ -102,8 +111,8 @@ export function dockerBlockedStatus(
         <>
           {actions.startError && <p>Couldn't start it: {actions.startError}</p>}
           <p>{detection.error ?? "Could not reach the Docker daemon."}</p>
-          {isWindows ? (
-            // No docker group on Windows: the daemon lives inside Docker Desktop,
+          {isWindows || isMac ? (
+            // No docker group on Windows or macOS: the daemon lives inside Docker Desktop,
             // and it is unreachable because Docker Desktop isn't running yet.
             <p>
               Start Docker Desktop and wait until it reports the engine as running.
@@ -122,7 +131,7 @@ export function dockerBlockedStatus(
       ...(actions.onStart
         ? {
             action: {
-              label: isWindows ? "Start Docker Desktop" : "Start Docker",
+              label: isWindows || isMac ? "Start Docker Desktop" : "Start Docker",
               onClick: actions.onStart,
               loading: actions.starting,
             },

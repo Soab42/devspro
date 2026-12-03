@@ -5,6 +5,7 @@
 //! everything else here builds on.
 
 pub mod apache;
+pub mod brew;
 pub mod ca;
 pub mod hosts;
 pub mod laravel;

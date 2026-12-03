@@ -1098,7 +1098,13 @@ pub fn edit_cache_path(cache_root: &Path, session: &str, remote: &str) -> PathBu
     path
 }
 
-#[cfg(not(windows))]
+/// `~/Library/Caches`, macOS's per-user cache location.
+#[cfg(target_os = "macos")]
+pub(super) fn cache_root() -> Result<PathBuf, String> {
+    Ok(super::home_dir()?.join("Library").join("Caches"))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(super) fn cache_root() -> Result<PathBuf, String> {
     if let Some(dir) = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute()) {
         return Ok(dir);

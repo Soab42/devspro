@@ -118,6 +118,7 @@ import FileTab from "../components/FileTab";
 import FileTabStrip from "../components/FileTabStrip";
 import GitBadge from "../components/GitBadge";
 import { gitMarks } from "../gitStatus";
+import { isMac } from "../../../app/platform";
 import NameDialog from "../components/NameDialog";
 import PropertiesModal from "../components/PropertiesModal";
 import {
@@ -286,10 +287,10 @@ export default function FileManagerPage() {
   const [dropOn, setDropOn] = useState<string | null>(null);
 
   const home = places.data?.home ?? "";
-  // Deleting goes to the Recycle Bin on Windows, the desktop's trash elsewhere.
+  // Deleting goes to the Recycle Bin on Windows, the Trash on a Mac, the desktop's trash elsewhere.
   const onWindows = isWindowsPath(home);
-  const trashName = onWindows ? "Recycle Bin" : "trash";
-  const trashFrom = onWindows ? "the Recycle Bin" : "your desktop's trash";
+  const trashName = onWindows ? "Recycle Bin" : isMac ? "Trash" : "trash";
+  const trashFrom = onWindows ? "the Recycle Bin" : isMac ? "the Trash in the Dock" : "your desktop's trash";
   // Devices count as places for the column view: their columns start at the device.
   const placePaths = useMemo(
     () => [...(places.data?.places ?? []).map((p) => p.path), ...devices.list.flatMap((d) => (d.path ? [d.path] : []))],
@@ -1138,7 +1139,7 @@ export default function FileManagerPage() {
                         value={thumbSize}
                         onChange={(e) => setThumbSize(Number(e.target.value))}
                         aria-label="Icon size"
-                        title={`Icon size: ${thumbSize}px (Ctrl+wheel over the icons also resizes)`}
+                        title={`Icon size: ${thumbSize}px (${isMac ? "⌘-scroll" : "Ctrl+wheel"} over the icons also resizes)`}
                       />
                       <Menu
                         icon={SlidersHorizontal}
