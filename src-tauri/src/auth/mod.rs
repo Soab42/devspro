@@ -259,7 +259,20 @@ fn persist_session(conn: &Connection, profile_id: &str) -> rusqlite::Result<()> 
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         (SESSION_SETTING_KEY, profile_id),
     )?;
+    // Every way of unlocking ends here; MCP's "after first unlock" mode counts it.
+    crate::modules::mcp::note_unlocked();
     Ok(())
+}
+
+/// Whether a profile is unlocked now, i.e. the lock screen is down. The same
+/// test `auth_current_session` makes, for callers holding a connection.
+pub fn is_unlocked(conn: &Connection) -> bool {
+    conn.query_row(
+        "SELECT 1 FROM settings s JOIN profiles p ON p.id = s.value WHERE s.key = ?1",
+        [SESSION_SETTING_KEY],
+        |_| Ok(()),
+    )
+    .is_ok()
 }
 
 #[tauri::command(async)]

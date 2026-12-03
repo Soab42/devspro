@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useMcpChanged } from "../../../app/mcpChanged";
 import { useModule } from "../../../app/ModuleRegistry";
 import { Badge, Button, Callout, Page, Stack, StatusPill, Tabs, statusOf, useResource } from "../../../ui";
 import { ListTree, Play, Plug, RefreshCw, Square } from "../../../ui/icons";
@@ -19,6 +20,11 @@ export default function LlmTracesPage() {
   // arrive without an event, written by another DevsPro or a seed script.
   const [reload, setReload] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  // An agent started/stopped the collector or deleted traces.
+  useMcpChanged("llm-traces", () => {
+    void status.refresh();
+    setReload((n) => n + 1);
+  });
 
   async function run(action: () => Promise<TracesStatus>) {
     setBusy(true);

@@ -438,6 +438,38 @@ pub fn redis_ping(conn: RedisConn) -> Result<PingView, String> {
     })
 }
 
+/// Why `redis_ping` failed, in words an agent can act on without probing the
+/// port itself: nothing listening, a password problem, or something else.
+pub fn ping_failure(conn: &RedisConn, error: &str) -> String {
+    let at = format!("{}:{}", conn.host(), conn.port());
+    let lower = error.to_lowercase();
+    if lower.contains("refused") {
+        format!("Nothing is listening on {at} (connection refused): Redis isn't running there, or it uses another host or port.")
+    } else if lower.contains("timed out") && is_loopback(conn.host()) {
+        // Windows retries a refused local connection for about two seconds,
+        // so a closed port on this machine times out instead.
+        format!("Nothing is listening on {at} (no answer on this machine): Redis isn't running there, or it uses another port.")
+    } else if lower.contains("timed out") {
+        format!("No answer from {at}: the host is unreachable or a firewall drops the connection.")
+    } else if lower.contains("could not resolve") {
+        format!("The host {} could not be resolved.", conn.host())
+    } else if lower.contains("requires a password") {
+        format!("Redis is running on {at} but needs a password (auth error): pass `password`.")
+    } else if lower.contains("rejected the password") {
+        format!("Redis is running on {at} but rejected the password (auth error).")
+    } else if lower.contains("no password set") {
+        format!("Redis is running on {at} without a password: leave `password` out.")
+    } else if lower.starts_with("read failed") || lower.starts_with("write failed") || lower.contains("resp") {
+        format!("Something is listening on {at} but didn't answer like Redis ({error}).")
+    } else {
+        format!("Redis on {at} answered with an error: {error}")
+    }
+}
+
+fn is_loopback(host: &str) -> bool {
+    host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
 #[derive(Debug, Serialize)]
 pub struct KeyView {
     pub key: String,
@@ -718,6 +750,24 @@ mod tests {
         assert!(decode_bytes(b":abc\r\n").unwrap_err().contains("integer"));
         assert!(decode_bytes(b"$3\r\nab\r\n").is_err());
         assert!(decode_bytes(b"+OK\n").unwrap_err().contains("CRLF"));
+    }
+
+    #[test]
+    fn ping_failures_say_why() {
+        let conn = RedisConn { host: None, port: Some(6380), password: None, db: None };
+        let why = |e: &str| ping_failure(&conn, e);
+        assert!(why("Connection refused at 127.0.0.1:6380 — is Redis running?").starts_with("Nothing is listening on 127.0.0.1:6380"));
+        assert!(why(&friendly_error("NOAUTH Authentication required.")).contains("needs a password (auth error)"));
+        assert!(why(&friendly_error("WRONGPASS invalid username-password pair")).contains("rejected the password"));
+        assert!(why("Timed out connecting to 127.0.0.1:6380").starts_with("Nothing is listening"));
+        let remote = RedisConn { host: Some("10.0.0.9".into()), ..conn.clone() };
+        assert!(ping_failure(&remote, "Timed out connecting to 10.0.0.9:6380").starts_with("No answer"));
+        assert!(why("read failed: connection reset").contains("didn't answer like Redis"));
+        assert!(why("Redis error: ERR DB index is out of range").contains("answered with an error"));
+        // The real thing: nothing listens on port 1.
+        let closed = RedisConn { host: Some("127.0.0.1".into()), port: Some(1), password: None, db: None };
+        let err = redis_ping(closed.clone()).unwrap_err();
+        assert!(ping_failure(&closed, &err).starts_with("Nothing is listening on 127.0.0.1:1"), "{err}");
     }
 
     #[test]

@@ -154,7 +154,7 @@ describe("validateHostForm", () => {
 
 describe("terminalTitle", () => {
   const hosts: SshHost[] = [
-    { id: "1", name: "Prod", host: "p", port: 22, username: "u", auth: "agent", key_path: null, created_at: "", has_saved_password: false },
+    { id: "1", name: "Prod", host: "p", port: 22, username: "u", auth: "agent", key_path: null, created_at: "", has_saved_password: false, mcp_allowed: true },
   ];
 
   it("names local shells and saved hosts, numbering repeats", () => {

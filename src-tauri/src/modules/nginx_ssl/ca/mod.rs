@@ -34,6 +34,13 @@ fn root_expiry_path(certs_dir: &Path) -> PathBuf {
 pub struct CaStatus {
     pub exists: bool,
     pub not_after: Option<String>,
+    /// Whether the OS trust store holds this CA (so browsers that read it trust
+    /// the sites' certificates). None when there is no CA, or this OS can't be
+    /// checked.
+    pub trusted: Option<bool>,
+    /// Where it was found: `LocalMachine\Root`, `CurrentUser\Root`, or the
+    /// Linux bundle file.
+    pub trusted_in: Option<String>,
 }
 
 pub fn status(certs_dir: &Path) -> CaStatus {
@@ -41,13 +48,103 @@ pub fn status(certs_dir: &Path) -> CaStatus {
         return CaStatus {
             exists: false,
             not_after: None,
+            trusted: None,
+            trusted_in: None,
         };
     }
     let not_after = fs::read_to_string(root_expiry_path(certs_dir)).ok();
+    let trust = root_der(certs_dir).and_then(|der| trust_store(&der));
     CaStatus {
         exists: true,
         not_after,
+        trusted: trust.as_ref().map(Option::is_some),
+        trusted_in: trust.flatten(),
     }
+}
+
+/// The root certificate's DER bytes, from its PEM.
+fn root_der(certs_dir: &Path) -> Option<Vec<u8>> {
+    use base64::Engine;
+    let pem = fs::read_to_string(root_cert_path(certs_dir)).ok()?;
+    let body: String = pem.lines().filter(|l| !l.starts_with("-----")).map(str::trim).collect();
+    base64::engine::general_purpose::STANDARD.decode(body).ok()
+}
+
+/// Which OS trust store holds the certificate: Some(None) when none does, None
+/// when it can't be checked. Windows: the Root store of the machine or the
+/// user (what `ssl_ca_install`'s `certutil -addstore Root` writes, and what
+/// Chrome and Edge read).
+#[cfg(windows)]
+fn trust_store(der: &[u8]) -> Option<Option<String>> {
+    use windows_sys::Win32::Security::Cryptography::{
+        CertCloseStore, CertCreateCertificateContext, CertFindCertificateInStore, CertFreeCertificateContext,
+        CertOpenStore, CERT_FIND_EXISTING, CERT_STORE_OPEN_EXISTING_FLAG, CERT_STORE_PROV_SYSTEM_W,
+        CERT_STORE_READONLY_FLAG, CERT_SYSTEM_STORE_CURRENT_USER, CERT_SYSTEM_STORE_LOCAL_MACHINE, PKCS_7_ASN_ENCODING,
+        X509_ASN_ENCODING,
+    };
+    let encoding = X509_ASN_ENCODING | PKCS_7_ASN_ENCODING;
+    // SAFETY: `der` is valid for its length; the context is freed below.
+    let cert = unsafe { CertCreateCertificateContext(encoding, der.as_ptr(), der.len() as u32) };
+    if cert.is_null() {
+        return None;
+    }
+    let root: Vec<u16> = "ROOT\0".encode_utf16().collect();
+    let mut found = None;
+    for (location, name) in [
+        (CERT_SYSTEM_STORE_LOCAL_MACHINE, r"LocalMachine\Root"),
+        (CERT_SYSTEM_STORE_CURRENT_USER, r"CurrentUser\Root"),
+    ] {
+        let flags = location | CERT_STORE_READONLY_FLAG | CERT_STORE_OPEN_EXISTING_FLAG;
+        // SAFETY: `root` is a NUL-terminated UTF-16 name that outlives the call.
+        let store = unsafe { CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, flags, root.as_ptr().cast()) };
+        if store.is_null() {
+            continue;
+        }
+        // SAFETY: `store` and `cert` are live; a hit is freed right away.
+        let hit = unsafe {
+            CertFindCertificateInStore(store, encoding, 0, CERT_FIND_EXISTING, cert.cast(), std::ptr::null())
+        };
+        let present = !hit.is_null();
+        // SAFETY: each handle is ours and released exactly once.
+        unsafe {
+            if present {
+                CertFreeCertificateContext(hit);
+            }
+            CertCloseStore(store, 0);
+        }
+        if present {
+            found = Some(name.to_string());
+            break;
+        }
+    }
+    // SAFETY: created above, freed once.
+    unsafe { CertFreeCertificateContext(cert) };
+    Some(found)
+}
+
+/// Linux: the system bundle `update-ca-certificates` (which `ssl_ca_install`
+/// runs) rebuilds, or its Fedora/Arch counterparts.
+#[cfg(target_os = "linux")]
+fn trust_store(der: &[u8]) -> Option<Option<String>> {
+    use base64::Engine;
+    const BUNDLES: [&str; 3] =
+        ["/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"];
+    let body = base64::engine::general_purpose::STANDARD.encode(der);
+    let mut checked = false;
+    for bundle in BUNDLES {
+        let Ok(text) = fs::read_to_string(bundle) else { continue };
+        checked = true;
+        let flat: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        if flat.contains(&body) {
+            return Some(Some(bundle.to_string()));
+        }
+    }
+    checked.then_some(None)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn trust_store(_der: &[u8]) -> Option<Option<String>> {
+    None
 }
 
 /// Creates the root CA if it doesn't already exist. Idempotent — safe to call on
@@ -347,5 +444,20 @@ mod tests {
         assert_eq!(first, fs::read_to_string(root_cert_path(dir.path())).unwrap());
         assert!(status(dir.path()).exists);
         assert!(status(dir.path()).not_after.is_some());
+    }
+
+    #[test]
+    fn a_new_ca_is_reported_as_not_trusted_yet() {
+        let dir = TempDir::new();
+        assert_eq!(status(dir.path()).trusted, None);
+        ensure_root_ca(dir.path()).unwrap();
+        assert!(root_der(dir.path()).is_some_and(|der| der.len() > 100));
+        // Freshly made in a temp folder: no store can hold it.
+        let status = status(dir.path());
+        if cfg!(windows) {
+            assert_eq!(status.trusted, Some(false));
+        }
+        assert_ne!(status.trusted, Some(true));
+        assert_eq!(status.trusted_in, None);
     }
 }

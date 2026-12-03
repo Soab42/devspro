@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useConfirm } from "../../../app/ConfirmContext";
+import { useMcpChanged } from "../../../app/mcpChanged";
 import { useModule } from "../../../app/ModuleRegistry";
 import {
   ActionGroup,
@@ -35,6 +36,9 @@ export default function HostsPage() {
   // through this page already hands back the fresh contents.
   const hosts = useResource(readHosts);
   const missing = useResource(missingSiteHosts);
+  // Site changes rewrite DevsPro's block in the hosts file too.
+  useMcpChanged("hosts", () => Promise.all([hosts.refresh(), missing.refresh()]));
+  useMcpChanged("nginx-ssl", () => Promise.all([hosts.refresh(), missing.refresh()]));
 
   const [error, setError] = useState<string | null>(null);
   const [busyLine, setBusyLine] = useState<number | null>(null);

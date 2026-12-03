@@ -449,6 +449,13 @@ fn with_extensions(path: &Path, exts: &[String]) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Where `command` is installed, looked up the way the agent list does (the
+/// login shell's PATH, this process's, and the usual user install folders).
+pub fn locate(command: &str) -> Option<PathBuf> {
+    let dirs = search_dirs(shell_path().as_deref(), std::env::var("PATH").ok().as_deref(), extra_dirs());
+    find_command(command, &dirs)
+}
+
 /// The program and leading arguments that run `command`. On Unix it is the
 /// command as typed, resolved by the shell the PTY runs it through.
 #[cfg(unix)]

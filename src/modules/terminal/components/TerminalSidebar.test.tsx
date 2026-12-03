@@ -19,6 +19,7 @@ const host: SshHost = {
   key_path: null,
   created_at: "",
   has_saved_password: true,
+  mcp_allowed: true,
 };
 const local: TerminalSession = { id: "local-1", title: "Local", command: "local", exited: false, cwd: "/home/me" };
 const ssh: TerminalSession = { id: "ssh-1", title: "web", command: { ssh: "web" }, exited: false, cwd: null };

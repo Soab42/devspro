@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Button, Callout, Field, Form, FormGrid, FormRow, Select, Stack, TextInput } from "../../../ui";
+import { Button, Callout, Field, Form, FormGrid, FormRow, Select, Stack, Switch, TextInput } from "../../../ui";
 import { AuthMethod, KeyPermissions, SshHost, SshKey, configIdentities, keyPermissions, restrictKey, saveHost } from "../api";
 import { errorMessage, keysIgnoredByAgentMode, validateHostForm } from "../utils";
 
@@ -27,6 +27,7 @@ export default function HostForm({
   const [username, setUsername] = useState(host?.username ?? "");
   const [auth, setAuth] = useState<AuthMethod>(host?.auth ?? "agent");
   const [keyPath, setKeyPath] = useState(host?.key_path ?? "");
+  const [mcpAllowed, setMcpAllowed] = useState(host?.mcp_allowed ?? true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -111,6 +112,7 @@ export default function HostForm({
         username: username.trim(),
         auth,
         keyPath: auth === "key" ? keyPath.trim() : null,
+        mcpAllowed,
       });
       onSaved(saved);
     } catch (e) {
@@ -251,6 +253,13 @@ export default function HostForm({
             </Stack>
           </Field>
         )}
+
+        <Switch
+          label="AI agents may use this server"
+          description="Agents connected to DevsPro (MCP Server page) can open SFTP sessions and install keys here. Off, they are refused."
+          checked={mcpAllowed}
+          onChange={setMcpAllowed}
+        />
 
         {error && <Callout tone="danger">{error}</Callout>}
 

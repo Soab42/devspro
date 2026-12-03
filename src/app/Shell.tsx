@@ -16,6 +16,7 @@ import { useModules } from "./ModulesContext";
 import { ThemeControl } from "./ThemeControl";
 import { UpdateIndicator } from "./UpdateIndicator";
 import { IdleWarning } from "./IdleWarning";
+import { McpApprovals } from "./McpApprovals";
 import { useLayoutMode } from "./useLayoutMode";
 import { useBackgroundSessions } from "./backgroundSessions";
 import { CommandPalette } from "./CommandPalette";
@@ -361,6 +362,7 @@ function MainShell() {
         </header>
 
         <IdleWarning />
+        <McpApprovals />
 
         <main className="content">
           <PageBoundary />

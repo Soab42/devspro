@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useConfirm } from "../../../app/ConfirmContext";
+import { useMcpChanged } from "../../../app/mcpChanged";
 import { Badge, BadgeTone, Button, Callout, Card, Meter, Section, Spinner, Stack, useResource } from "../../../ui";
 import { Eraser, HardDrive, RefreshCw, Search, Square, Trash2 } from "../../../ui/icons";
 import { fetchSystemSnapshot } from "../../dashboard/api";
@@ -48,6 +49,12 @@ export default function OverviewTab() {
   useEffect(() => {
     void refreshHistory();
   }, [refreshHistory]);
+
+  // An agent's cleanup adds history and frees disk space.
+  useMcpChanged("cleaner", () => {
+    void refreshHistory();
+    void snapshot.refresh();
+  });
 
   useEffect(() => {
     let off: (() => void) | undefined;

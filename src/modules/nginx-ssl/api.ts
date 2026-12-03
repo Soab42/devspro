@@ -44,6 +44,10 @@ export type WebServer = "nginx" | "apache";
 export interface CaStatus {
   exists: boolean;
   not_after: string | null;
+  /** Whether the OS trust store holds the CA; null when there's none or it can't be checked. */
+  trusted: boolean | null;
+  /** Where it was found (`LocalMachine\Root`, `CurrentUser\Root`, a Linux bundle). */
+  trusted_in: string | null;
 }
 
 export type Backend =

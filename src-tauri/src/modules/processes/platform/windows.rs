@@ -13,7 +13,10 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, INVALID_HANDLE_VALUE};
+use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, INVALID_HANDLE_VALUE, UNICODE_STRING,
+};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetExtendedTcpTable, MIB_TCP6TABLE_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
     TCP_TABLE_OWNER_PID_LISTENER,
@@ -70,6 +73,8 @@ pub fn list_listening_ports() -> Result<Vec<PortEntry>, String> {
     sockets.extend(listening_sockets(AF_INET6)?);
 
     let names = process_names();
+    // One read per process, however many sockets it holds.
+    let mut commands: HashMap<u32, Option<String>> = HashMap::new();
     let mut entries: Vec<PortEntry> = sockets
         .into_iter()
         .map(|(port, address, pid)| PortEntry {
@@ -79,18 +84,59 @@ pub fn list_listening_ports() -> Result<Vec<PortEntry>, String> {
             // uses it for a listener whose owner the caller isn't allowed to see.
             pid: (pid != 0).then_some(pid),
             process_name: names.get(&pid).cloned(),
-            // The Linux backend fills this from /proc/<pid>/cmdline. Windows keeps another
-            // process's command line in its PEB, reachable only by reading that process's
-            // memory — which needs rights this app doesn't ask for and would fail for
-            // anything running as another user. The UI already renders a missing command
-            // as blank, so this stays honestly absent rather than guessed at from the
-            // executable name.
-            command: None,
+            // Where Windows will say: another user's or a protected process stays None,
+            // which the UI renders as blank, rather than being guessed at from the name.
+            command: if pid == 0 { None } else { commands.entry(pid).or_insert_with(|| command_line(pid)).clone() },
         })
         .collect();
 
     entries.sort_by_key(|e| e.port);
     Ok(entries)
+}
+
+/// The process's full command line. Needs only PROCESS_QUERY_LIMITED_INFORMATION,
+/// which any process of the same user grants.
+pub fn command_line_wide(pid: u32) -> Option<Vec<u16>> {
+    // SAFETY: plain call; the handle is checked and closed on every path out.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
+    }
+    let result = (|| {
+        let mut needed: u32 = 0;
+        // SAFETY: a zero-length query only reports the size it needs.
+        unsafe { NtQueryInformationProcess(process, ProcessCommandLineInformation, std::ptr::null_mut(), 0, &mut needed) };
+        if needed == 0 {
+            return None;
+        }
+        // u64s, so the UNICODE_STRING header at the front is properly aligned.
+        let mut buf = vec![0u64; (needed as usize).div_ceil(8)];
+        // SAFETY: `buf` is writable for `needed` bytes and outlives the call.
+        let status = unsafe {
+            NtQueryInformationProcess(process, ProcessCommandLineInformation, buf.as_mut_ptr().cast(), needed, &mut needed)
+        };
+        if status < 0 {
+            return None;
+        }
+        // SAFETY: on success the buffer starts with a UNICODE_STRING whose
+        // Buffer points at `Length` bytes inside `buf`, which is still alive.
+        unsafe {
+            let header = &*(buf.as_ptr() as *const UNICODE_STRING);
+            if header.Buffer.is_null() {
+                return None;
+            }
+            Some(std::slice::from_raw_parts(header.Buffer, header.Length as usize / 2).to_vec())
+        }
+    })();
+    // SAFETY: the process handle is ours and closed exactly once.
+    unsafe { CloseHandle(process) };
+    result
+}
+
+/// `command_line_wide` as text, `None` when empty.
+pub fn command_line(pid: u32) -> Option<String> {
+    let line = String::from_utf16_lossy(&command_line_wide(pid)?).trim().to_string();
+    (!line.is_empty()).then_some(line)
 }
 
 pub fn kill(pid: u32, force: bool) -> Result<String, String> {
@@ -284,5 +330,12 @@ mod tests {
             entries.iter().any(|entry| entry.process_name.is_some()),
             "the ToolHelp snapshot should name at least some owners"
         );
+    }
+
+    #[test]
+    fn reads_a_command_line() {
+        let own = command_line(std::process::id()).expect("our own command line");
+        assert!(!own.is_empty());
+        assert_eq!(command_line(0), None);
     }
 }

@@ -14,6 +14,8 @@ export interface SshHost {
   created_at: string;
   /** A password is remembered for this host, so connecting won't ask. */
   has_saved_password: boolean;
+  /** AI agents (DevsPro's MCP server) may connect to this host. */
+  mcp_allowed: boolean;
 }
 
 export interface SshKey {
@@ -52,6 +54,8 @@ export interface HostInput {
   username: string;
   auth: AuthMethod;
   keyPath: string | null;
+  /** Left out, an existing host keeps its setting and a new one allows agents. */
+  mcpAllowed?: boolean;
 }
 
 /* ---- hosts ---- */

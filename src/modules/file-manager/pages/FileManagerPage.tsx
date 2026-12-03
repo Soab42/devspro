@@ -4,6 +4,7 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useConfirm } from "../../../app/ConfirmContext";
 import { useModule } from "../../../app/ModuleRegistry";
+import { useMcpChanged } from "../../../app/mcpChanged";
 import { usePopoutHandoff } from "../../../app/popoutState";
 import {
   ActionGroup,
@@ -344,6 +345,8 @@ export default function FileManagerPage() {
   useEffect(() => {
     if (path !== null) void load(path);
   }, [path, load]);
+  // An AI agent created, moved or trashed something through MCP: list again.
+  useMcpChanged("file-manager", () => Promise.all([path !== null && load(path), devices.refresh()]));
 
   // A Drive folder reached by a favourite or a restored window has never had
   // its parents listed; ask for their titles so the path bar is not a row of IDs.

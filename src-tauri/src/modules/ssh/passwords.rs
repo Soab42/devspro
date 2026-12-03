@@ -256,6 +256,7 @@ mod tests {
             key_path: None,
             created_at: String::new(),
             has_saved_password: true,
+            mcp_allowed: true,
         }
     }
 

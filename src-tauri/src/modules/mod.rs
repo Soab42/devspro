@@ -15,6 +15,7 @@ pub mod laravel_log;
 pub mod llm_traces;
 pub mod logs;
 pub mod mailcatcher;
+pub mod mcp;
 pub mod memory;
 pub mod nginx_ssl;
 pub mod processes;

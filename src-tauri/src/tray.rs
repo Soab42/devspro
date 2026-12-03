@@ -3,17 +3,27 @@
 
 use crate::db::Db;
 use crate::modules::settings;
-use tauri::menu::MenuBuilder;
+use tauri::menu::{CheckMenuItem, CheckMenuItemBuilder, MenuBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_autostart::ManagerExt;
 
+/// The tray's "Pause AI agent access" item, kept to show the current state
+/// when it changes elsewhere.
+struct PauseItem(CheckMenuItem<Wry>);
+
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
+    let pause = CheckMenuItemBuilder::with_id("mcp_pause", "Pause AI agent access")
+        .checked(crate::modules::mcp::is_paused(app))
+        .build(app)?;
     let menu = MenuBuilder::new(app)
         .text("show", "Show DevsPro")
         .separator()
+        .item(&pause)
+        .separator()
         .text("quit", "Quit")
         .build()?;
+    app.manage(PauseItem(pause));
 
     let icon = app
         .default_window_icon()
@@ -26,7 +36,15 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => show_main_window(app),
-            "quit" => app.exit(0),
+            "mcp_pause" => {
+                // The item has already toggled itself.
+                let paused = app.state::<PauseItem>().0.is_checked().unwrap_or(false);
+                if let Err(e) = crate::modules::mcp::set_paused(app, paused) {
+                    eprintln!("MCP: {e}");
+                }
+            }
+            // Asks first when AI agents are using DevsPro.
+            "quit" => crate::modules::mcp::request_quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -44,19 +62,30 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-fn show_main_window(app: &AppHandle) {
+pub fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.set_focus();
     }
 }
 
+pub fn set_pause_checked(app: &AppHandle, paused: bool) {
+    if let Some(item) = app.try_state::<PauseItem>() {
+        let _ = item.0.set_checked(paused);
+    }
+}
+
+/// The user's setting, or MCP being on: agents can only reach DevsPro while
+/// it runs, so with MCP on, closing the window keeps it in the tray.
 pub fn close_to_tray_enabled(app: &AppHandle) -> bool {
-    let db = app.state::<Db>();
-    let Ok(conn) = db.0.lock() else {
-        return false;
+    let setting = {
+        let db = app.state::<Db>();
+        let Ok(conn) = db.0.lock() else {
+            return false;
+        };
+        settings::get(&conn, "close_to_tray").as_deref() == Some("true")
     };
-    settings::get(&conn, "close_to_tray").as_deref() == Some("true")
+    setting || crate::modules::mcp::keeps_running(app)
 }
 
 #[tauri::command(async)]

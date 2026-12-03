@@ -1,5 +1,6 @@
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useConfirm } from "../../../app/ConfirmContext";
+import { useMcpChanged } from "../../../app/mcpChanged";
 import { useModule } from "../../../app/ModuleRegistry";
 import {
   ActionGroup,
@@ -84,6 +85,11 @@ export default function MemoryPage() {
   const snapshot = useResource(memorySnapshot, { pollMs: POLL_MS, enabled: visible });
   const watchdog = useResource(getWatchdog);
   const log = useResource(watchdogLog);
+  useMcpChanged("memory", () => {
+    void snapshot.refresh();
+    void watchdog.refresh();
+    void log.refresh();
+  });
 
   const [filter, setFilter] = useState<Filter>("All");
   const [query, setQuery] = useState("");

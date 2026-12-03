@@ -9,6 +9,7 @@ import {
 import { createPortal } from "react-dom";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { useConfirm } from "../../../app/ConfirmContext";
+import { useMcpChanged } from "../../../app/mcpChanged";
 import {
   Button,
   Callout,
@@ -270,6 +271,12 @@ function DatabaseBrowser({
       signal.cancelled = true;
     };
   }, [loadObjects]);
+
+  // An agent may have created a database, added a column or restored a dump.
+  useMcpChanged("data-browser", () => {
+    void databases.refresh();
+    void loadObjects({ cancelled: false });
+  });
 
   const selected = useMemo(
     () => objectList.find((o) => o.name === table) ?? null,
@@ -602,6 +609,7 @@ function DatabaseBrowser({
 
 export default function BrowserPanel({ managed }: BrowserPanelProps) {
   const connections = useResource(listConnections);
+  useMcpChanged("data-browser", connections.refresh);
   const [ref, setRef] = useState("");
   const [managing, setManaging] = useState(false);
 

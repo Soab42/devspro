@@ -35,6 +35,11 @@ fn later_migrations() -> Vec<&'static str> {
         crate::modules::cleaner::history::MIGRATION_CLEANER,
         crate::modules::cleaner::snapshot::MIGRATION_CLEANER_SNAPSHOTS,
         crate::modules::ssh::passwords::MIGRATION_SSH_PASSWORDS,
+        crate::modules::mcp::clients::MIGRATION_MCP,
+        crate::modules::mcp::clients::MIGRATION_MCP_ALWAYS_ALLOW,
+        crate::modules::ssh::hosts::MIGRATION_SSH_HOSTS_MCP_ALLOWED,
+        crate::modules::mcp::clients::MIGRATION_MCP_TOOL_MODE,
+        crate::modules::mcp::clients::MIGRATION_MCP_ENFORCE,
     ]
 }
 
@@ -66,6 +71,13 @@ pub fn open(app_data_dir: &Path) -> rusqlite::Result<Connection> {
     )?;
     migrate(&conn)?;
     Ok(conn)
+}
+
+/// Whether this build's migrations have all been applied to `conn` (read-only
+/// readers like the MCP bridge check this before relying on new columns).
+pub(crate) fn is_current(conn: &Connection) -> rusqlite::Result<bool> {
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    Ok(version as usize >= all_migrations().len())
 }
 
 pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {

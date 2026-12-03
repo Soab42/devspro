@@ -2,6 +2,7 @@ import { useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useConfirm } from "../../../app/ConfirmContext";
+import { useMcpChanged } from "../../../app/mcpChanged";
 import { useModule } from "../../../app/ModuleRegistry";
 import BackupResultModal from "../components/BackupResultModal";
 import ChangePasswordModal from "../components/ChangePasswordModal";
@@ -87,6 +88,7 @@ export default function DatabasesPage() {
   const module = useModule("databases");
   const docker = useDockerGate();
   const databases = useResource(listDatabases, { enabled: docker.usable });
+  useMcpChanged("databases", databases.refresh);
 
   const [showCreate, setShowCreate] = useState(false);
   const [busyBase, setBusyBase] = useState<string | null>(null);

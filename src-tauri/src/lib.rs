@@ -20,6 +20,7 @@ use modules::laravel_log;
 use modules::llm_traces;
 use modules::logs;
 use modules::mailcatcher;
+use modules::mcp;
 use modules::memory;
 use modules::nginx_ssl::{apache, ca, laravel, locate, nginx, php_fpm, ports, sites, web_server};
 use modules::processes;
@@ -34,6 +35,28 @@ use modules::tunnel;
 use modules::updater;
 use modules::workers;
 use tauri::{Emitter, Manager};
+
+/// Whether this process was started as an agent's MCP stdio bridge rather
+/// than as the app (see `main.rs`).
+pub fn is_mcp_stdio_launch() -> bool {
+    mcp::has_flag(&std::env::args().collect::<Vec<_>>(), mcp::STDIO_FLAG)
+}
+
+/// Whether this process was started as Claude Code's "Enforce DevsPro first"
+/// hook (`--mcp-guard`, see `modules/mcp/guard.rs`).
+pub fn is_mcp_guard_launch() -> bool {
+    mcp::has_flag(&std::env::args().collect::<Vec<_>>(), mcp::guard::GUARD_FLAG)
+}
+
+/// Runs the guard once; returns the exit code (2 blocks the tool call).
+pub fn run_mcp_guard() -> i32 {
+    mcp::guard::run()
+}
+
+/// Runs the MCP stdio bridge to completion; returns the exit code.
+pub fn run_mcp_bridge() -> i32 {
+    mcp::bridge::run()
+}
 
 #[tauri::command(async)]
 fn elevate_ping(app: tauri::AppHandle) -> Result<String, String> {
@@ -70,12 +93,28 @@ pub fn run() {
     #[cfg(target_os = "linux")]
     tune_webkit_for_gpu();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // First, as the plugin requires. A second launch hands its arguments to
+    // the running copy and exits: the user opening DevsPro brings up the
+    // existing window, while the MCP bridge's `--background` launch (when the
+    // app is already up) changes nothing. Release builds only: a dev build
+    // shares the installed app's identifier, so with this on, `npm run app`
+    // would just focus an installed DevsPro and quit.
+    #[cfg(not(debug_assertions))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        if !mcp::has_flag(&args, mcp::BACKGROUND_FLAG) {
+            tray::show_main_window(app);
+            mcp::on_user_open(app);
+        }
+    }));
+
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         // The terminal copies through this rather than the webview's clipboard,
         // which refuses writes that don't come straight from a click or key.
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -101,6 +140,7 @@ pub fn run() {
             app.manage(memory::MemoryState::default());
             app.manage(cleaner::CleanerState::default());
             app.manage(updater::UpdaterState::default());
+            app.manage(mcp::McpState::default());
             // After the Db and MemoryState it reads are managed. Runs for the
             // life of the process, window open or not.
             memory::watchdog::start(app.handle().clone());
@@ -110,8 +150,16 @@ pub fn run() {
 
             tray::setup(app.handle())?;
 
+            // The main window starts hidden (tauri.conf.json) so that a
+            // `--background` launch — the MCP bridge starting DevsPro for an
+            // agent — never flashes it. Every other launch shows it here.
+            if !mcp::launched_in_background() {
+                tray::show_main_window(app.handle());
+            }
+
             mailcatcher::on_startup(app.handle());
             llm_traces::on_startup(app.handle());
+            mcp::on_startup(app.handle());
 
             if let Some(window) = app.get_webview_window("main") {
                 let app_handle = app.handle().clone();
@@ -128,6 +176,9 @@ pub fn run() {
                             let _ = app_handle.emit_to("main", "app:sessions-ended", ());
                             if let Some(window) = app_handle.get_webview_window("main") {
                                 let _ = window.hide();
+                            }
+                            if mcp::keeps_running(&app_handle) {
+                                mcp::on_hidden_to_tray(&app_handle);
                             }
                         }
                     }
@@ -446,6 +497,24 @@ pub fn run() {
             updater::updater_check,
             updater::updater_download,
             updater::updater_install,
+            mcp::mcp_status,
+            mcp::mcp_settings_set,
+            mcp::mcp_clients_list,
+            mcp::mcp_client_pair,
+            mcp::mcp_client_update,
+            mcp::mcp_client_set_tool_mode,
+            mcp::mcp_client_set_enforce,
+            mcp::mcp_client_revoke,
+            mcp::mcp_audit_recent,
+            mcp::mcp_client_forget_always_allow,
+            mcp::mcp_approvals_pending,
+            mcp::mcp_approvals_count,
+            mcp::mcp_approval_answer,
+            mcp::mcp_quit,
+            mcp::mcp_set_paused,
+            mcp::mcp_connect_targets,
+            mcp::mcp_direct_http_config,
+            mcp::mcp_connect,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -459,6 +528,7 @@ pub fn run() {
                     ssh::pty::kill_all(&app_handle.state::<ssh::SshState>());
                     remote_desktop::vnc::kill_all(&app_handle.state::<remote_desktop::RemoteDesktopState>());
                     mailcatcher::on_exit(app_handle);
+                    mcp::on_exit(app_handle);
                     nginx::on_exit(app_handle);
                 }
                 // A popped-out terminal window owns its shells; closing the

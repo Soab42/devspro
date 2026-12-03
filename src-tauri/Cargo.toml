@@ -33,6 +33,13 @@ tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-clipboard-manager = "2"
+# One DevsPro per user. The MCP bridge (`devspro --mcp-stdio`) starts the app in
+# the background when an agent needs it; without this, the user opening DevsPro
+# afterwards would start a second copy on the same database and ports.
+tauri-plugin-single-instance = "2"
+# Tells the user an AI agent is waiting for approval when DevsPro's window is
+# hidden in the tray (src/modules/mcp/approval.rs).
+tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.31", features = ["bundled"] }
@@ -156,6 +163,9 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_ProcessStatus",
     "Win32_System_Services",
     "Wdk_Foundation",
+    # Whether DevsPro's local CA is in the Windows Root store
+    # (src/modules/nginx_ssl/ca/mod.rs), read-only.
+    "Win32_Security_Cryptography",
 ] }
 # Windows Hello for the lock screen (src/auth/hello.rs): WinRT's
 # UserConsentVerifier, put over our window through its interop interface. The
